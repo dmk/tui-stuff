@@ -43,7 +43,7 @@ Terminal weather app using Open-Meteo API
 
 ## Games
 
-### [minesweeper](./games/minesweeper) (WIP)
+### [minesweeper](./games/minesweeper)
 Safe first reveals, animated empty areas, and custom boards up to 120×120.
 
 <img src="./assets/screens/minesweeper.gif" width="400" alt="Reveal tiles, place flags, and open the custom board form in Minesweeper">
