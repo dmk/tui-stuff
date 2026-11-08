@@ -19,6 +19,11 @@ Conway's Game of Life: age-colored cells, fading trails, pattern planting, and r
 
 <img src="./assets/screens/game-of-life.png" width="400" alt="Life cellular observatory">
 
+### [pixel-painter](./pixel-painter)
+A small sprite studio: a sixteen-color palette, transparent layers, drawing tools, undo, and PNG export.
+
+<img src="./assets/screens/pixel-painter.png" width="600" alt="Pixel Painter terminal sprite studio">
+
 ## WIP / trying stuff out
 
 ### [minesweeper](./minesweeper)
