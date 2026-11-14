@@ -4,6 +4,11 @@ Random TUI projects, probably built with [tui-dispatch](https://github.com/dmk/t
 
 ## Ready projects
 
+### [fluid-simulator](./fluid-simulator)
+An interactive dye laboratory with mouse stirring, three presets, and nine editable flow variables.
+
+<img src="./assets/screens/fluid-simulator.png" width="600" alt="Fluid simulator with colored ink and a variables overlay">
+
 ### [weather](./weather)
 Terminal weather app using Open-Meteo API
 
