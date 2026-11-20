@@ -1,0 +1,4 @@
+/rack.patch.json
+/*.patch.json.tmp
+/assets/showcase*.svg
+/assets/controls.svg

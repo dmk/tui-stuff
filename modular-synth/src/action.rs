@@ -1,0 +1,62 @@
+use crate::model::*;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ControlEvent {
+    BeginEdit,
+    SetNormalized(f32),
+    CommitEdit,
+    CancelEdit,
+    Activate,
+    BeginPatch,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub enum ModuleEvent {
+    Parameter(ParamId, ControlEvent),
+    Port(PortId),
+    ToggleStep(u8),
+}
+#[derive(tui_dispatch::Action, Clone, Debug, PartialEq)]
+pub enum Action {
+    Module(ModuleId, ModuleEvent),
+    Select(Option<ModuleId>),
+    FocusControl(Option<usize>),
+    StepFocus(u8),
+    Navigate(i32, i32),
+    CycleModule(i8),
+    BeginGesture,
+    CommitGesture,
+    Cancel,
+    Move(ModuleId, i32, i32),
+    Add(ModuleKind, i32, i32),
+    Duplicate,
+    Delete,
+    Patch(Endpoint),
+    EndPatch,
+    Disconnect(Endpoint),
+    DeleteCable(u64),
+    Pan(f32, f32),
+    Zoom(i8, Point),
+    Fit(u16, u16),
+    Frame(u16, u16),
+    Undo,
+    Redo,
+    Menu,
+    Picker,
+    Help,
+    CloseOverlay,
+    OverlayIndex(usize),
+    Query(String),
+    ValueEditor,
+    ValueText(String),
+    ApplyValue,
+    TogglePlay,
+    ToggleMute,
+    ToggleCables,
+    ToggleMotion,
+    Load(String),
+    Save,
+    Open,
+    Demo,
+    Notice(String),
+    Quit,
+}
