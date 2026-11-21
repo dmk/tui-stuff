@@ -221,7 +221,7 @@ static SEQUENCER: ModuleSpec = ModuleSpec {
 };
 static OUTPUT: ModuleSpec = ModuleSpec {
     name: "OUTPUT",
-    subtitle: "master / scope",
+    subtitle: "master / spectrum",
     width: 22,
     accent: (172, 181, 180),
     parameters: &[p("Volume", "%", 0.3, linear(0., 100.))],
@@ -237,6 +237,38 @@ static OUTPUT: ModuleSpec = ModuleSpec {
     ],
 };
 
+static OSCILLOGRAPH: ModuleSpec = ModuleSpec {
+    name: "OSCILLOGRAPH",
+    subtitle: "input waveform",
+    width: 64,
+    accent: (113, 210, 174),
+    parameters: &[
+        p("Window", "ms", 0.5, log(2., 20.)),
+        p("Gain", "×", 0.5, log(0.125, 8.)),
+        p("Trigger", "", 0.5, ParamScale::Bipolar { extent: 1. }),
+        p(
+            "Sweep",
+            "",
+            0.,
+            ParamScale::Stepped {
+                labels: &["rising", "falling", "free"],
+            },
+        ),
+    ],
+    ports: &[
+        input("IN", SignalKind::Audio, 0.),
+        output("OUT", SignalKind::Audio),
+    ],
+    controls: &[
+        knob(2, 16, 0),
+        knob(13, 16, 1),
+        knob(24, 16, 2),
+        knob(35, 16, 3),
+        port(46, 19, 0),
+        port(55, 19, 1),
+    ],
+};
+
 pub fn spec(kind: ModuleKind) -> &'static ModuleSpec {
     match kind {
         ModuleKind::Oscillator => &OSCILLATOR,
@@ -246,10 +278,20 @@ pub fn spec(kind: ModuleKind) -> &'static ModuleSpec {
         ModuleKind::Lfo => &LFO,
         ModuleKind::Sequencer => &SEQUENCER,
         ModuleKind::Output => &OUTPUT,
+        ModuleKind::Oscillograph => &OSCILLOGRAPH,
     }
 }
 macro_rules! definitions {
     ($($name:ident),*) => { $(pub struct $name;
         impl ModuleDefinition for $name { const KIND: ModuleKind = ModuleKind::$name; })* };
 }
-definitions!(Oscillator, Filter, Amplifier, Envelope, Lfo, Sequencer, Output);
+definitions!(
+    Oscillator,
+    Filter,
+    Amplifier,
+    Envelope,
+    Lfo,
+    Sequencer,
+    Output,
+    Oscillograph
+);

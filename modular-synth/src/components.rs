@@ -1,5 +1,5 @@
 //! Fixed rack-space primitives. Components know props, never the dispatch store.
-use crate::{action::ControlEvent, audio::SCOPE, model::*, state::Camera};
+use crate::{action::ControlEvent, model::*, monitor::Display, state::Camera};
 use crossterm::event::{KeyCode, KeyModifiers, MouseEventKind};
 use ratatui::{
     layout::Rect,
@@ -200,6 +200,7 @@ impl Component<ControlEvent> for Knob {
         parameter_event(e, &p)
     }
     fn render(&mut self, f: &mut Frame, _: Rect, p: Self::Props<'_>) {
+        const EDGE_RADIUS: f32 = 4.65;
         if p.view.camera.scale() < 0.999 {
             return;
         }
@@ -222,10 +223,14 @@ impl Component<ControlEvent> for Knob {
                 {
                     continue;
                 }
+                let u = col as f32 - 4.;
+                let v = (row * 2) as f32 - 4.5;
+                let radii = [u.hypot(v), u.hypot(v + 1.)];
+                if radii[0].min(radii[1]) >= EDGE_RADIUS {
+                    continue;
+                }
                 let panel = f.buffer_mut()[(sx as u16, sy as u16)].bg;
-                let sample = |half: i32| {
-                    let (u, v) = (col as f32 - 4., (row * 2 + half) as f32 - 4.5);
-                    let radius = u.hypot(v);
+                let sample = |v: f32, radius: f32| {
                     let light = (0.48 - 0.07 * u - 0.09 * v).clamp(0., 1.);
                     let rim = blend(Color::Rgb(22, 25, 29), Color::Rgb(126, 138, 142), light);
                     let face = blend(Color::Rgb(43, 49, 54), Color::Rgb(71, 79, 84), light);
@@ -233,9 +238,16 @@ impl Component<ControlEvent> for Knob {
                     let along = (u * dx + v * dy).clamp(1.0, 3.0);
                     let distance = (u - along * dx).hypot(v - along * dy);
                     let cap = blend(cap, pointer, 1.12 - distance);
-                    blend(panel, cap, 4.65 - radius)
+                    blend(panel, cap, EDGE_RADIUS - radius)
                 };
-                half_cell(f, p.view.clip, sx, sy, Some(sample(0)), Some(sample(1)));
+                half_cell(
+                    f,
+                    p.view.clip,
+                    sx,
+                    sy,
+                    Some(sample(v, radii[0])),
+                    Some(sample(v + 1., radii[1])),
+                );
             }
         }
         let label = match p.spec.name {
@@ -548,7 +560,6 @@ impl Component<ControlEvent> for StepGrid {
     }
 }
 
-#[derive(Clone, Copy)]
 pub struct PanelProps<'a> {
     pub module: &'a Module,
     pub patch: &'a Patch,
@@ -562,7 +573,9 @@ pub struct PanelProps<'a> {
     pub playing: bool,
     pub step: usize,
     pub step_cursor: u8,
-    pub scope: &'a [f32; SCOPE],
+    pub monitor: &'a Display,
+    pub scope: Option<&'a crate::monitor::ScopeDisplay>,
+    pub foreground_knobs: &'a mut Vec<KnobProps<'static>>,
 }
 pub struct ModulePanel<M: ModuleDefinition>(std::marker::PhantomData<M>);
 impl<M: ModuleDefinition> Default for ModulePanel<M> {
@@ -652,6 +665,7 @@ pub fn render_panel(f: &mut Frame, area: Rect, p: PanelProps<'_>, spec: &ModuleS
                     accent,
                 };
                 match c.kind {
+                    ControlKind::Knob(_) if interaction.active() => p.foreground_knobs.push(props),
                     ControlKind::Knob(_) => Knob.render(f, area, props),
                     ControlKind::Slider(_) => Slider.render(f, area, props),
                     _ => Switch.render(f, area, props),
@@ -725,24 +739,100 @@ pub fn render_panel(f: &mut Frame, area: Rect, p: PanelProps<'_>, spec: &ModuleS
             ),
         }
     }
-    if p.module.kind == ModuleKind::Output {
-        let mut previous = 0;
-        for i in 0..16 {
-            let sample = p.scope[i * SCOPE / 16];
-            let y = (17. - (sample * 12.).clamp(-1.5, 1.5)).round() as i32;
-            view.put(
+    match p.module.kind {
+        ModuleKind::Output => {
+            const LEVEL_COLORS: [Color; 3] = [
+                Color::Rgb(90, 202, 127),
+                Color::Rgb(240, 204, 77),
+                Color::Rgb(238, 90, 82),
+            ];
+            const BLOCKS: [char; 9] = [' ', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+            view.fill(
                 f,
-                Point::new(origin.x + 3. + i as f32, origin.y + y as f32),
-                if i == 0 || y == previous {
-                    '─'
-                } else if y > previous {
-                    '╲'
-                } else {
-                    '╱'
-                },
-                dim(accent, 0.8),
+                Point::new(origin.x + 2., origin.y + 15.),
+                18,
+                4,
+                BACKGROUND,
             );
-            previous = y;
+            for (i, level) in p.monitor.bands.iter().enumerate() {
+                let height = (level * 24.).round() as i32;
+                for (row, color) in LEVEL_COLORS.into_iter().enumerate() {
+                    let glyph = BLOCKS[(height - row as i32 * 8).clamp(0, 8) as usize];
+                    for col in 0..2 {
+                        view.put(
+                            f,
+                            Point::new(
+                                origin.x + 3. + (2 * i + col) as f32,
+                                origin.y + 17. - row as f32,
+                            ),
+                            glyph,
+                            color,
+                        );
+                    }
+                }
+            }
+            view.text(
+                f,
+                Point::new(origin.x + 3., origin.y + 18.),
+                "63Hz          8k",
+                MUTED,
+            );
+        }
+        ModuleKind::Oscillograph => {
+            let gain = spec.parameters[1].scale.physical(p.module.values[1]);
+            let samples = p.scope.map_or(&[][..], |scope| scope.samples.as_slice());
+            let trace = if samples.is_empty() {
+                &[0.][..]
+            } else {
+                samples
+            };
+            draw_trace(f, view, origin, trace, gain, accent);
+            if let Some(scope) = p.scope {
+                view.text(
+                    f,
+                    Point::new(origin.x + 2., origin.y + 4.),
+                    scope.status,
+                    MUTED,
+                );
+            }
+        }
+        _ => {}
+    }
+}
+
+fn draw_trace(f: &mut Frame, view: View, origin: Point, samples: &[f32], gain: f32, accent: Color) {
+    const COLS: usize = 60;
+    const ROWS: usize = 10;
+    const DOTS: [[u8; 4]; 2] = [[1, 2, 4, 64], [8, 16, 32, 128]];
+    let top = Point::new(origin.x + 2., origin.y + 5.);
+    view.fill(f, top, COLS as i32, ROWS as i32, BACKGROUND);
+    let y =
+        |v: f32| ((1. - (v * gain).clamp(-1., 1.)) * (ROWS * 4 - 1) as f32 * 0.5).round() as usize;
+    let mut cells = [[0u8; COLS]; ROWS];
+    let mut prev = y(samples[0]);
+    for x in 0..COLS * 2 {
+        let start = x * samples.len() / (COLS * 2);
+        let end = ((x + 1) * samples.len() / (COLS * 2)).max(start + 1);
+        let (mut low, mut high) = (prev, prev);
+        for &sample in &samples[start..end] {
+            prev = y(sample);
+            low = low.min(prev);
+            high = high.max(prev);
+        }
+        for py in low..=high {
+            cells[py / 4][x / 2] |= DOTS[x % 2][py % 4];
+        }
+    }
+    for (row, line) in cells.iter().enumerate() {
+        for (col, &bits) in line.iter().enumerate() {
+            if bits != 0 {
+                view.put(
+                    f,
+                    Point::new(top.x + col as f32, top.y + row as f32),
+                    char::from_u32(0x2800 + bits as u32).unwrap(),
+                    accent,
+                );
+            }
         }
     }
 }
@@ -756,6 +846,7 @@ pub fn module_panel(f: &mut Frame, area: Rect, p: PanelProps<'_>) {
         ModuleKind::Envelope => ModulePanel::<Envelope>::default().render(f, area, p),
         ModuleKind::Lfo => ModulePanel::<Lfo>::default().render(f, area, p),
         ModuleKind::Sequencer => ModulePanel::<Sequencer>::default().render(f, area, p),
+        ModuleKind::Oscillograph => ModulePanel::<Oscillograph>::default().render(f, area, p),
         ModuleKind::Output => ModulePanel::<Output>::default().render(f, area, p),
     }
 }
@@ -846,7 +937,7 @@ impl CableLayer {
             cell.color = ink;
         }
     }
-    pub fn render(&self, f: &mut Frame, area: Rect, protect: bool) {
+    pub fn render(&self, f: &mut Frame, area: Rect) {
         for y in 0..self.height {
             for x in 0..self.width {
                 let c = self.cells[y * self.width + x];
@@ -854,12 +945,8 @@ impl CableLayer {
                     continue;
                 }
                 let cell = &mut f.buffer_mut()[(area.x + x as u16, area.y + y as u16)];
-                let clear = (cell.symbol() == " " || cell.symbol() == "·")
-                    && [BACKGROUND, PANEL, PANEL_SELECTED].contains(&cell.bg);
-                if !protect || clear {
-                    let glyph = char::from_u32(0x2800 + c.bits as u32).unwrap();
-                    cell.set_char(glyph).set_fg(c.color);
-                }
+                let glyph = char::from_u32(0x2800 + c.bits as u32).unwrap();
+                cell.set_char(glyph).set_fg(c.color);
             }
         }
     }

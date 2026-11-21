@@ -150,7 +150,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .as_ref()
                 .map(|a| a.shared.as_ref())
                 .unwrap_or(&silent_shared);
-            terminal.draw(|f| ui.render(f, f.area(), store.state(), shared))?;
+            terminal.draw(|f| {
+                ui.render_with_scopes(
+                    f,
+                    f.area(),
+                    store.state(),
+                    shared,
+                    audio.as_ref().map(|a| &a.scopes),
+                )
+            })?;
             last_draw = Instant::now();
             dirty = false;
         }

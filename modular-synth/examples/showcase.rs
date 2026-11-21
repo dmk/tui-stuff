@@ -1,9 +1,10 @@
 //! Build a playable two-voice patch and capture the actual terminal renderer.
 use modular_synth::{
     action::Action,
-    audio::{Engine, Shared, BLOCK, SCOPE},
+    audio::{Engine, Shared},
     export,
     model::{Endpoint, ModuleId, ModuleKind, Patch, PortId},
+    monitor::Capture,
     reducer::reducer,
     state::AppState,
     ui::Ui,
@@ -88,19 +89,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 fn telemetry(patch: &Patch) -> Result<Shared, String> {
     let mut engine = Engine::compile(patch, 48000.)?;
     let shared = Shared::default();
-    let mut scope = [0_f32; SCOPE];
-    for i in 0..800 {
+    let mut capture = Capture::default();
+    for _ in 0..800 {
         let samples = engine.process(true, false);
-        if i >= 798 {
-            let offset = (i - 798) * BLOCK;
-            scope[offset..offset + BLOCK].copy_from_slice(&samples);
-        }
+        capture.push(&samples, 48000., &shared.monitor);
+        let peak = samples.iter().fold(0_f32, |peak, v| peak.max(v.abs()));
+        shared.peak.store(peak.to_bits(), Ordering::Relaxed);
     }
     shared.step.store(engine.step, Ordering::Relaxed);
-    let peak = scope.iter().fold(0_f32, |peak, v| peak.max(v.abs()));
-    shared.peak.store(peak.to_bits(), Ordering::Relaxed);
-    for (i, sample) in scope.into_iter().enumerate() {
-        shared.scope[i].store(sample.to_bits(), Ordering::Relaxed);
-    }
     Ok(shared)
 }

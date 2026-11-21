@@ -2,6 +2,7 @@ use crate::{
     action::{Action, ControlEvent, ModuleEvent},
     audio::{Engine, Shared, BLOCK},
     model::*,
+    monitor::Sweep,
     reducer::reducer,
     state::{AppState, Overlay},
     ui::Ui,
@@ -494,7 +495,7 @@ fn cable_strokes_clip_and_cross_without_junction_glyphs() {
     );
     layer.stroke(Point::new(10., 0.), Point::new(10., 9.), CABLE_COLORS[1], 2);
     let mut terminal = Terminal::new(TestBackend::new(20, 10)).unwrap();
-    terminal.draw(|f| layer.render(f, area, false)).unwrap();
+    terminal.draw(|f| layer.render(f, area)).unwrap();
     let buffer = terminal.backend().buffer();
     assert_ne!(buffer[(0, 5)].symbol(), " ");
     assert_ne!(buffer[(19, 5)].symbol(), " ");
@@ -504,4 +505,194 @@ fn cable_strokes_clip_and_cross_without_junction_glyphs() {
         .content
         .iter()
         .all(|c| !matches!(c.symbol(), "┼" | "├" | "┤" | "┬" | "┴")));
+}
+
+#[test]
+fn cables_cover_panel_content_until_a_knob_is_hovered_or_focused() {
+    let mut s = AppState::default();
+    s.patch.modules = vec![
+        Module::new(ModuleId(1), 0, ModuleKind::Oscillator, 0, -1),
+        Module::new(ModuleId(2), 1, ModuleKind::Oscillator, 14, 0),
+        Module::new(ModuleId(3), 2, ModuleKind::Amplifier, 17, 1),
+    ];
+    s.patch.cables.clear();
+    s.patch
+        .connect(
+            Endpoint {
+                module: ModuleId(1),
+                port: PortId(2),
+            },
+            Endpoint {
+                module: ModuleId(3),
+                port: PortId(0),
+            },
+            1,
+        )
+        .unwrap();
+    s.camera.x = 0.;
+    s.camera.y = 0.;
+    s.reduced_motion = true;
+
+    let shared = Shared::default();
+    let mut ui = Ui::default();
+    let mut terminal = Terminal::new(TestBackend::new(140, 62)).unwrap();
+    let mut draw = |ui: &mut Ui, s: &AppState| {
+        terminal
+            .draw(|f| ui.render(f, f.area(), s, &shared))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        [1, 6, 9].map(|y| buffer[(20, y)].symbol().to_owned())
+    };
+
+    let covered = draw(&mut ui, &s);
+    assert!(covered
+        .iter()
+        .all(|symbol| matches!(symbol.chars().next(), Some('\u{2801}'..='\u{28ff}'))));
+
+    mouse(&mut ui, &mut s, MouseEventKind::Moved, 20, 6);
+    let [title, face, label] = draw(&mut ui, &s);
+    assert_eq!(s.focused, None);
+    assert_eq!(title, covered[0]);
+    assert_eq!(face, "▀");
+    assert_eq!(label, "u");
+
+    mouse(&mut ui, &mut s, MouseEventKind::Moved, 0, 0);
+    assert_eq!(draw(&mut ui, &s), covered);
+
+    for kind in [
+        MouseEventKind::Down(MouseButton::Left),
+        MouseEventKind::Up(MouseButton::Left),
+    ] {
+        mouse(&mut ui, &mut s, kind, 20, 6);
+    }
+    mouse(&mut ui, &mut s, MouseEventKind::Moved, 0, 0);
+    let [title, face, label] = draw(&mut ui, &s);
+    assert_eq!(s.focused, Some(0));
+    assert_eq!(title, covered[0]);
+    assert_eq!(face, "▀");
+    assert_eq!(label, "u");
+}
+
+#[test]
+fn master_spectrum_lights_while_unpatched_scope_stays_flat() {
+    let mut state = AppState::default();
+    state.patch.modules = vec![
+        Module::new(ModuleId(1), 0, ModuleKind::Output, 0, 0),
+        Module::new(ModuleId(2), 1, ModuleKind::Oscillograph, 22, 0),
+    ];
+    state.patch.cables.clear();
+    state.camera.x = 0.;
+    state.camera.y = 0.;
+    let shared = Shared::default();
+    let mut capture = crate::monitor::Capture::default();
+    for block in 0..320 {
+        let tone = std::array::from_fn(|i| {
+            let t = (block * BLOCK + i) as f32 * std::f32::consts::TAU / 48000.;
+            0.25 * ((125. * t).sin() + (4000. * t).sin())
+        });
+        capture.push(&tone, 48000., &shared.monitor);
+    }
+    let mut ui = Ui::default();
+    let mut terminal = Terminal::new(TestBackend::new(88, 26)).unwrap();
+    terminal
+        .draw(|frame| ui.render(frame, frame.area(), &state, &shared))
+        .unwrap();
+    let buffer = terminal.backend().buffer();
+    use ratatui::style::Color;
+    for x in [5, 15] {
+        for (y, expected) in [
+            (17, Color::Rgb(90, 202, 127)),
+            (16, Color::Rgb(240, 204, 77)),
+            (15, Color::Rgb(238, 90, 82)),
+        ] {
+            assert_ne!(buffer[(x, y)].symbol(), " ");
+            assert_eq!(buffer[(x, y)].fg, expected);
+        }
+    }
+    for x in 24..84 {
+        for y in 5..15 {
+            let glyph = buffer[(x, y)].symbol();
+            assert_eq!(glyph, if y == 10 { "⠉" } else { " " });
+        }
+    }
+}
+
+#[test]
+fn scopes_capture_independent_inputs_and_pass_audio_at_unity_gain() {
+    let mut patch = Patch {
+        version: 1,
+        modules: vec![],
+        cables: vec![],
+    };
+    for (i, kind) in [
+        ModuleKind::Oscillator,
+        ModuleKind::Oscillator,
+        ModuleKind::Output,
+        ModuleKind::Oscillograph,
+        ModuleKind::Oscillograph,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        patch.modules.push(Module::new(
+            ModuleId(i as u64 + 1),
+            i as u8,
+            kind,
+            0,
+            i as i32,
+        ));
+    }
+    let endpoint = |module, port| Endpoint {
+        module: ModuleId(module),
+        port: PortId(port),
+    };
+    let hz = patch.modules[0].kind.spec().parameters[0].scale;
+    patch.modules[0].values[0] = hz.normalized(250.);
+    patch.modules[1].values[0] = hz.normalized(1000.);
+    patch.connect(endpoint(1, 2), endpoint(3, 0), 1).unwrap();
+    let mut direct = Engine::compile(&patch, 48000.).unwrap();
+    patch.cables.clear();
+    patch.connect(endpoint(1, 2), endpoint(4, 0), 2).unwrap();
+    patch.connect(endpoint(2, 2), endpoint(5, 0), 3).unwrap();
+    patch.connect(endpoint(4, 1), endpoint(3, 0), 4).unwrap();
+    patch.modules[3].values[1] = 1.; // display gain at maximum
+    let mut inline = Engine::compile(&patch, 48000.).unwrap();
+    let scopes = inline.attach_scopes(1);
+    for n in 0..160 {
+        let muted = n > 31;
+        assert_eq!(inline.process(true, muted), direct.process(true, muted));
+    }
+    for (id, cycles) in [(4, 5), (5, 20)] {
+        let frame = scopes.input(1, ModuleId(id)).unwrap().snapshot().unwrap();
+        let trace: Vec<_> = frame.trace(20., 0., Sweep::Free).unwrap().collect();
+        let crossings = trace.windows(2).filter(|p| p[0] <= 0. && p[1] > 0.).count();
+        assert!(crossings == cycles || crossings == cycles - 1);
+        let rising: Vec<_> = frame
+            .trace(10., 0.2, Sweep::Rising)
+            .unwrap()
+            .take(2)
+            .collect();
+        assert!((rising[0] - 0.2).abs() < 1e-6 && rising[1] > rising[0]);
+        let falling: Vec<_> = frame
+            .trace(10., 0.2, Sweep::Falling)
+            .unwrap()
+            .take(2)
+            .collect();
+        assert!((falling[0] - 0.2).abs() < 1e-6 && falling[1] < falling[0]);
+        assert!(scopes.input(2, ModuleId(id)).is_none());
+    }
+}
+
+#[test]
+fn legacy_scope_preserves_window_and_loads_new_defaults() {
+    let mut patch = Patch::demo();
+    let mut scope = Module::new(ModuleId(20), 20, ModuleKind::Oscillograph, 120, 0);
+    let defaults = scope.values.clone();
+    scope.values = vec![0.75];
+    patch.modules.push(scope);
+    let loaded: Patch = serde_json::from_str(&serde_json::to_string(&patch).unwrap()).unwrap();
+    loaded.validate().unwrap();
+    let values = &loaded.module(ModuleId(20)).unwrap().values;
+    assert_eq!(values[0], 0.75);
+    assert_eq!(values[1..], defaults[1..]);
 }

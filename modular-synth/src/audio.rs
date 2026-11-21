@@ -8,7 +8,7 @@ use std::sync::{
 };
 
 pub const BLOCK: usize = 64;
-pub const SCOPE: usize = 128;
+use crate::monitor::{Capture, MonitorFeed};
 const PORTS: usize = 4;
 type Signals = [[f32; BLOCK]; PORTS];
 
@@ -20,7 +20,7 @@ pub struct Shared {
     pub muted: AtomicBool,
     pub peak: AtomicU32,
     pub step: AtomicUsize,
-    pub scope: [AtomicU32; SCOPE],
+    pub monitor: MonitorFeed,
     pub failed: AtomicBool,
 }
 impl Default for Shared {
@@ -33,7 +33,7 @@ impl Default for Shared {
             muted: AtomicBool::new(false),
             peak: AtomicU32::new(0),
             step: AtomicUsize::new(0),
-            scope: std::array::from_fn(|_| AtomicU32::new(0)),
+            monitor: MonitorFeed::default(),
             failed: AtomicBool::new(false),
         }
     }
@@ -56,9 +56,6 @@ impl Shared {
     }
     pub fn peak(&self) -> f32 {
         f32::from_bits(self.peak.load(Ordering::Relaxed))
-    }
-    pub fn scope(&self) -> [f32; SCOPE] {
-        std::array::from_fn(|i| f32::from_bits(self.scope[i].load(Ordering::Relaxed)))
     }
 }
 
@@ -85,6 +82,7 @@ pub struct Node {
     kind: ModuleKind,
     enabled: bool,
     edges: Vec<Edge>,
+    scope: Option<(Capture, Arc<MonitorFeed>)>,
     target: [f32; MAX_PARAMS],
     current: [f32; MAX_PARAMS],
     phase: f32,
@@ -125,6 +123,13 @@ impl AudioProcessor for Node {
         }
     }
     fn process(&mut self, b: ProcessBlock<'_>) {
+        if self.kind == ModuleKind::Oscillograph {
+            b.outputs[1].copy_from_slice(&b.inputs[0]);
+            if let Some((capture, feed)) = &mut self.scope {
+                capture.push(&b.inputs[0], b.sample_rate, feed);
+            }
+            return;
+        }
         let sr = b.sample_rate;
         let smooth = 1. - (-1. / (0.012 * sr)).exp();
         let count = self.kind.spec().parameters.len();
@@ -227,6 +232,7 @@ impl AudioProcessor for Node {
                         0.
                     };
                 }
+                ModuleKind::Oscillograph => unreachable!(),
                 ModuleKind::Output => b.outputs[0][i] = a * p[0] * 0.01,
             }
         }
@@ -260,6 +266,7 @@ impl Engine {
                     slot: m.slot as usize,
                     kind: m.kind,
                     enabled: true,
+                    scope: None,
                     edges: patch
                         .cables
                         .iter()
@@ -290,6 +297,17 @@ impl Engine {
             step: 0,
             gain: 0.,
         })
+    }
+    pub(crate) fn attach_scopes(&mut self, topology: u64) -> ScopeFeeds {
+        let mut feeds = Vec::new();
+        for node in &mut self.nodes {
+            if node.kind == ModuleKind::Oscillograph && !node.edges.is_empty() {
+                let feed = Arc::new(MonitorFeed::default());
+                node.scope = Some((Capture::default(), feed.clone()));
+                feeds.push((node.id, feed));
+            }
+        }
+        ScopeFeeds { topology, feeds }
     }
     pub fn refresh(&mut self, shared: &Shared) {
         for node in &mut self.nodes {
@@ -379,8 +397,7 @@ struct Renderer {
     shared: Arc<Shared>,
     block: [f32; BLOCK],
     cursor: usize,
-    scope_cursor: usize,
-    scope_divider: usize,
+    capture: Capture,
 }
 impl Renderer {
     fn next(&mut self) -> f32 {
@@ -401,6 +418,8 @@ impl Renderer {
                 self.shared.playing.load(Ordering::Relaxed),
                 self.shared.muted.load(Ordering::Relaxed),
             );
+            self.capture
+                .push(&self.block, self.engine.sample_rate, &self.shared.monitor);
             self.shared.peak.store(
                 self.block
                     .iter()
@@ -413,16 +432,26 @@ impl Renderer {
         }
         let value = self.block[self.cursor];
         self.cursor += 1;
-        self.scope_divider += 1;
-        if self.scope_divider == 4 {
-            self.scope_divider = 0;
-            self.shared.scope[self.scope_cursor].store(value.to_bits(), Ordering::Relaxed);
-            self.scope_cursor = (self.scope_cursor + 1) % SCOPE;
-        }
         value
     }
 }
+pub struct ScopeFeeds {
+    topology: u64,
+    feeds: Vec<(ModuleId, Arc<MonitorFeed>)>,
+}
+impl ScopeFeeds {
+    pub fn input(&self, topology: u64, module: ModuleId) -> Option<&MonitorFeed> {
+        if topology != self.topology {
+            return None;
+        }
+        self.feeds
+            .iter()
+            .find(|(id, _)| *id == module)
+            .map(|(_, feed)| feed.as_ref())
+    }
+}
 pub struct Audio {
+    pub scopes: ScopeFeeds,
     // Stop the callback before dropping either queue on the UI thread.
     _stream: cpal::Stream,
     producer: Producer<Box<Engine>>,
@@ -441,16 +470,17 @@ impl Audio {
         shared.sync(s);
         let (producer, incoming) = RingBuffer::new(2);
         let (retired_tx, retired) = RingBuffer::new(2);
+        let mut engine = Box::new(Engine::compile(&s.patch, rate)?);
+        let scopes = engine.attach_scopes(s.topology);
         let renderer = Renderer {
-            engine: Box::new(Engine::compile(&s.patch, rate)?),
+            engine,
             incoming,
             retired: retired_tx,
             pending_retired: None,
             shared: shared.clone(),
             block: [0.; BLOCK],
             cursor: BLOCK,
-            scope_cursor: 0,
-            scope_divider: 0,
+            capture: Capture::default(),
         };
         let format = config.sample_format();
         let config: cpal::StreamConfig = config.into();
@@ -468,6 +498,7 @@ impl Audio {
         stream.play().map_err(|e| e.to_string())?;
         Ok(Self {
             _stream: stream,
+            scopes,
             producer,
             retired,
             sample_rate: rate,
@@ -481,7 +512,8 @@ impl Audio {
             if self.producer.slots() == 0 {
                 return Ok(false);
             }
-            let engine = Box::new(Engine::compile(&s.patch, self.sample_rate)?);
+            let mut engine = Box::new(Engine::compile(&s.patch, self.sample_rate)?);
+            self.scopes = engine.attach_scopes(s.topology);
             return Ok(self.producer.push(engine).is_ok());
         }
         Ok(true)
@@ -570,8 +602,7 @@ mod realtime_tests {
             shared,
             block: [0.; BLOCK],
             cursor: BLOCK,
-            scope_cursor: 0,
-            scope_divider: 0,
+            capture: Capture::default(),
         };
         for _ in 0..2 {
             assert!(producer
@@ -579,7 +610,7 @@ mod realtime_tests {
                 .is_ok());
         }
         let counts = crate::tests::count_heap(|| {
-            for _ in 0..BLOCK * 12 {
+            for _ in 0..BLOCK * 48 {
                 renderer.next();
             }
         });

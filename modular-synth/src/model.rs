@@ -34,9 +34,10 @@ pub enum ModuleKind {
     Lfo,
     Sequencer,
     Output,
+    Oscillograph,
 }
 impl ModuleKind {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Oscillator,
         Self::Filter,
         Self::Amplifier,
@@ -44,6 +45,7 @@ impl ModuleKind {
         Self::Lfo,
         Self::Sequencer,
         Self::Output,
+        Self::Oscillograph,
     ];
     pub fn spec(self) -> &'static ModuleSpec {
         crate::catalog::spec(self)
@@ -239,9 +241,25 @@ pub struct Cable {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Patch {
     pub version: u8,
+    #[serde(deserialize_with = "load_modules")]
     pub modules: Vec<Module>,
     pub cables: Vec<Cable>,
 }
+fn load_modules<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<Module>, D::Error> {
+    let mut modules = Vec::<Module>::deserialize(deserializer)?;
+    for module in &mut modules {
+        // The original Oscillograph stored only its time window.
+        if module.kind == ModuleKind::Oscillograph && module.values.len() == 1 {
+            module
+                .values
+                .extend(module.kind.spec().parameters[1..].iter().map(|p| p.default));
+        }
+    }
+    Ok(modules)
+}
+
 impl Patch {
     pub fn module(&self, id: ModuleId) -> Option<&Module> {
         self.modules.iter().find(|m| m.id == id)

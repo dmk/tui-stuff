@@ -21,7 +21,11 @@ cargo run --release -- --patch examples/showcase.patch.json --no-autosave
 
 `cargo run --release --example showcase` regenerates that patch and its SVG captures, including a view with the filter value popover open.
 
-The starter patch plays a sixteen-step sequence through an oscillator, resonant filter, envelope-controlled amplifier, and master output. An LFO modulates filter cutoff. All seven module types can be added, moved, duplicated, deleted, and repatched.
+The starter patch plays a sixteen-step sequence through an oscillator, resonant filter, envelope-controlled amplifier, and master output. An LFO modulates filter cutoff. The Output panel meters the master mix in eight octave bands, from bass on the left to treble on the right. Each bar fills green at the bottom, yellow in the middle, and red at the top as its level rises.
+
+Press `a` and choose **Oscillograph**. Patch a signal into **IN** to view it on the 60-column trace. To insert the scope in a signal path, connect **OUT** to the next module. OUT passes the input through at unity gain. An unpatched input reads zero.
+
+**Window** sets the sweep duration (2–20 ms), and **Gain** sets vertical magnification (⅛×–8×). For a steady view of a repeating signal, set **Sweep** to rising or falling and place **Trigger** near the middle of the waveform (0 for a centered signal). The scope starts each sweep at that crossing and holds the last trace while it waits for another. Adjust **Window** to fit a few cycles. Set **Sweep** to free to view the latest samples continuously.
 
 The app starts at normal control size. Pan to reveal more rack; use `0` for an overview and `f` to bring the selected module back to working scale. `Esc` backs out of editing and opens the menu at rack level. `?` opens the complete controls overlay. There is no permanent help strip.
 

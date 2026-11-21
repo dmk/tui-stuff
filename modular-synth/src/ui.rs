@@ -3,6 +3,7 @@ use crate::{
     audio::Shared,
     components::*,
     model::*,
+    monitor::{ScopeDisplay, Sweep},
     state::{AppState, Overlay},
 };
 use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind};
@@ -161,6 +162,9 @@ pub struct Ui {
     pub placement: Option<ModuleKind>,
     ropes: HashMap<u64, Rope>,
     cables: CableLayer,
+    monitor: crate::monitor::Display,
+    scope_displays: HashMap<ModuleId, ScopeDisplay>,
+    scope_topology: u64,
     last_frame: Instant,
     input: TextInput,
     list: SelectList<Line<'static>>,
@@ -182,6 +186,9 @@ impl Default for Ui {
             placement: None,
             ropes: HashMap::new(),
             cables: CableLayer::default(),
+            monitor: crate::monitor::Display::default(),
+            scope_displays: HashMap::new(),
+            scope_topology: 0,
             last_frame: Instant::now(),
             input: TextInput::default(),
             list: SelectList::default(),
@@ -195,7 +202,7 @@ impl Ui {
     pub fn needs_animation(&self, s: &AppState, live_audio: bool) -> bool {
         self.capture.is_some()
             || self.placement.is_some()
-            || (live_audio && s.playing)
+            || live_audio
             || (!s.reduced_motion && !s.hide_cables && self.ropes.values().any(|r| r.awake > 0))
             || ((self.hovered.is_some() || self.hovered_cable.is_some())
                 && self.hover_since.elapsed() < Duration::from_millis(350))
@@ -910,6 +917,17 @@ impl Ui {
         vec![]
     }
     pub fn render(&mut self, f: &mut Frame, area: Rect, s: &AppState, shared: &Shared) {
+        self.render_with_scopes(f, area, s, shared, None)
+    }
+
+    pub fn render_with_scopes(
+        &mut self,
+        f: &mut Frame,
+        area: Rect,
+        s: &AppState,
+        shared: &Shared,
+        scopes: Option<&crate::audio::ScopeFeeds>,
+    ) {
         fill_screen(f, area, BACKGROUND);
         let view = View {
             camera: s.camera,
@@ -931,9 +949,14 @@ impl Ui {
                 }
             }
         }
-        let scope = shared.scope();
+        self.monitor.update(&shared.monitor);
+        if self.scope_topology != s.topology {
+            self.scope_displays.clear();
+            self.scope_topology = s.topology;
+        }
         let peak = shared.peak();
         let step = shared.step.load(std::sync::atomic::Ordering::Relaxed);
+        let mut foreground_knobs = Vec::new();
         for m in &s.patch.modules {
             let p = view.camera.screen(m.origin());
             let scale = s.camera.scale();
@@ -954,6 +977,21 @@ impl Ui {
                     }
                 }
             };
+            let scope = scopes
+                .and_then(|feeds| feeds.input(s.topology, m.id))
+                .filter(|_| scale >= 0.999)
+                .map(|feed| {
+                    let spec = m.kind.spec();
+                    let setting = |i: usize| spec.parameters[i].scale.physical(m.values[i]);
+                    let sweep = match setting(3) as usize {
+                        0 => Sweep::Rising,
+                        1 => Sweep::Falling,
+                        _ => Sweep::Free,
+                    };
+                    let display = self.scope_displays.entry(m.id).or_default();
+                    display.update(feed, setting(0), setting(2), sweep);
+                    &*display
+                });
             module_panel(
                 f,
                 area,
@@ -977,7 +1015,9 @@ impl Ui {
                     playing: s.playing,
                     step,
                     step_cursor: s.step_cursor,
-                    scope: &scope,
+                    monitor: &self.monitor,
+                    scope,
+                    foreground_knobs: &mut foreground_knobs,
                 },
             );
         }
@@ -1049,7 +1089,10 @@ impl Ui {
                 }
             }
         }
-        self.cables.render(f, area, true);
+        self.cables.render(f, area);
+        for props in foreground_knobs {
+            Knob.render(f, area, props);
+        }
         if let Some(kind) = self.placement {
             let p = s.camera.world(self.pointer);
             let x = (p.x / 2.).round() as i32 * 2;
