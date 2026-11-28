@@ -1,0 +1,55 @@
+{
+  "title": "Room to Think",
+  "accent": "#B9AEF8",
+  "slides": [
+    {
+      "title": "Room to think",
+      "elements": [
+        { "type": "image", "bounds": [58, 7, 34, 86], "src": "orbit.png" },
+        { "type": "text", "bounds": [9, 30, 42, 7], "style": "accent", "text": "━━━━━" },
+        { "type": "text", "bounds": [9, 40, 50, 24], "style": "display", "text": "ROOM TO THINK" },
+        { "type": "text", "bounds": [9, 61, 47, 23], "text": "A short deck on making space for an idea." }
+      ]
+    },
+    {
+      "title": "Give each slide one job",
+      "elements": [
+        { "type": "text", "bounds": [9, 25, 63, 13], "style": "heading", "text": "Give each slide one job" },
+        { "type": "text", "bounds": [9, 38, 56, 18], "text": "Decide what the audience should understand before they see the next slide." },
+        { "type": "text", "bounds": [9, 58, 56, 32], "text": "• Make the main point your heading.\n• Keep the evidence close to the claim.\n• Save supporting detail for later." },
+        {
+          "type": "sprite", "bounds": [65, 16, 28, 68], "color": "#B9AEF8",
+          "variants": [
+            "        +-----------------+\n        |                 |\n    +---+-------------+   |\n    |                 |   |\n+---+-------------+   |   |\n|                 |   +---+\n|    *  ------    |   |\n|       ----      +---+\n|                 |\n+-----------------+",
+            "    +----------+\n    |          |\n+---+------+   |\n| *  ----- |   |\n|    ---   +---+\n+----------+",
+            "+-----+\n|  *  |\n+-----+",
+            "*"
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Make room for a pause",
+      "elements": [
+        { "type": "text", "bounds": [18, 28, 10, 11], "style": "accent", "text": "“" },
+        { "type": "text", "bounds": [18, 42, 64, 36], "style": "quote", "text": "A pause gives the audience time to connect what they see with what they hear." }
+      ]
+    },
+    {
+      "title": "Rehearse the transitions",
+      "elements": [
+        { "type": "text", "bounds": [9, 24, 76, 15], "style": "heading", "text": "Rehearse the transitions" },
+        { "type": "text", "bounds": [9, 43, 69, 22], "text": "Read the end of one slide alongside the start of the next. Can you explain the connection in a sentence?" },
+        { "type": "text", "bounds": [9, 70, 69, 24], "text": "• Say why the next slide follows.\n• Wait a beat before advancing." }
+      ]
+    },
+    {
+      "title": "Questions",
+      "elements": [
+        { "type": "text", "bounds": [9, 29, 36, 7], "style": "accent", "text": "━━━━━" },
+        { "type": "text", "bounds": [9, 40, 75, 27], "style": "display", "text": "Questions?" },
+        { "type": "text", "bounds": [9, 70, 75, 22], "text": "What would you keep if you had half the time?" }
+      ]
+    }
+  ]
+}

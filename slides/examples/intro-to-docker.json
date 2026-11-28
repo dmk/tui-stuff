@@ -1,0 +1,85 @@
+{
+  "title": "Intro to Docker",
+  "accent": "#8BCBFF",
+  "slides": [
+    {
+      "title": "Intro to Docker",
+      "elements": [
+        { "type": "text", "bounds": [9, 29, 40, 7], "style": "accent", "text": "━━━━━" },
+        { "type": "text", "bounds": [9, 39, 47, 22], "style": "display", "text": "DOCKER" },
+        { "type": "text", "bounds": [9, 61, 42, 20], "text": "A short intro for Linux and Bash users." },
+        {
+          "type": "sprite",
+          "bounds": [52, 12, 40, 76],
+          "variants": [
+            "             +-----------------+\n             |  >_             |\n             |                 |\n             +-----------------+\n      +-----------------+      |\n      |  >_             |      |\n      |                 |------+\n      +-----------------+\n+-----------------+     |\n|  >_             |     |\n|                 |-----+\n+-----------------+",
+            "      +------------+\n      | >_         |\n  +---+--------+   |\n  | >_         +---+\n  +------------+",
+            "[ >_ ]"
+          ]
+        }
+      ]
+    },
+    {
+      "title": "From Dockerfile to container",
+      "elements": [
+        { "type": "text", "bounds": [9, 15, 82, 18], "style": "display", "text": "THE FLOW" },
+        { "type": "text", "bounds": [9, 34, 82, 11], "text": "The Dockerfile describes the build. The image packages the app and its dependencies." },
+        {
+          "type": "sprite",
+          "bounds": [9, 46, 82, 29],
+          "variants": [
+            "               docker build            docker run\n+------------+                +-------+              +-----------+\n| Dockerfile | -------------> | Image | -----------> | Container |\n+------------+                +-------+              +-----------+",
+            "Dockerfile --build--> Image --run--> Container",
+            "File -> Image -> Container"
+          ]
+        },
+        { "type": "text", "bounds": [9, 80, 82, 17], "text": "On Linux, a container isolates processes while sharing the host's kernel." }
+      ]
+    },
+    {
+      "title": "Build and run a tiny image",
+      "elements": [
+        { "type": "text", "bounds": [9, 15, 82, 18], "style": "display", "text": "BUILD + RUN" },
+        { "type": "text", "bounds": [9, 42, 41, 7], "style": "accent", "text": "Dockerfile" },
+        { "type": "text", "bounds": [54, 42, 37, 7], "style": "accent", "text": "In the same directory" },
+        { "type": "text", "bounds": [9, 54, 41, 19], "style": "heading", "text": "FROM alpine:3\nCMD [\"echo\", \"hello from Docker\"]" },
+        { "type": "text", "bounds": [54, 54, 37, 19], "style": "heading", "text": "docker build -t hello .\ndocker run --rm hello" },
+        { "type": "text", "bounds": [9, 81, 82, 16], "text": "The build tags the image hello. --rm removes the container when it exits." }
+      ]
+    },
+    {
+      "title": "Publish a port",
+      "elements": [
+        { "type": "text", "bounds": [9, 15, 82, 18], "style": "display", "text": "PORTS" },
+        { "type": "text", "bounds": [9, 34, 82, 11], "style": "heading", "text": "docker run --rm -p 127.0.0.1:8080:80 nginx" },
+        {
+          "type": "sprite",
+          "bounds": [9, 46, 82, 29],
+          "variants": [
+            "+---------------------+                  +--------------------+\n| HOST                |     publish      | NGINX CONTAINER    |\n| 127.0.0.1:8080      | ---------------> | :80                |\n+---------------------+                  +--------------------+",
+            "Host 127.0.0.1:8080 ---> nginx :80",
+            "Host :8080 -> nginx :80"
+          ]
+        },
+        { "type": "text", "bounds": [9, 80, 82, 17], "text": "In a second shell, try curl http://127.0.0.1:8080" }
+      ]
+    },
+    {
+      "title": "Bind-mount a directory",
+      "elements": [
+        { "type": "text", "bounds": [9, 15, 82, 18], "style": "display", "text": "BIND MOUNTS" },
+        { "type": "text", "bounds": [9, 34, 82, 11], "style": "heading", "text": "docker run --rm -v \"$PWD:/work:ro\" alpine:3 ls /work" },
+        {
+          "type": "sprite",
+          "bounds": [9, 46, 82, 29],
+          "variants": [
+            "+----------------+                         +----------------+\n| HOST DIRECTORY |       bind mount        | CONTAINER PATH |\n| $PWD           | ----------------------> | /work          |\n+----------------+        read-only        +----------------+",
+            "Host $PWD --read-only--> Container /work",
+            "$PWD -> /work (ro)"
+          ]
+        },
+        { "type": "text", "bounds": [9, 80, 82, 17], "text": "The container reads the same files through /work. The :ro suffix blocks writes through that mount." }
+      ]
+    }
+  ]
+}

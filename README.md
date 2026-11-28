@@ -29,6 +29,11 @@ A small sprite studio: a sixteen-color palette, transparent layers, drawing tool
 
 <img src="./assets/screens/pixel-painter.png" width="600" alt="Pixel Painter terminal sprite studio">
 
+### [slides](./slides)
+Play JSON decks in the terminal with relative layouts, Artbox text and sprites, and Kitty graphics.
+
+<img src="./assets/screens/slides-docker/01-intro.png" width="600" alt="Slides showing a Docker intro with a blue ASCII container illustration">
+
 ## WIP / trying stuff out
 
 ### [minesweeper](./minesweeper)
