@@ -37,6 +37,9 @@ impl Deck {
                     Element::Text { text, .. } if text.trim().is_empty() => {
                         return Err(format!("{} needs text", location()));
                     }
+                    Element::Code { code, .. } if code.trim().is_empty() => {
+                        return Err(format!("{} needs code", location()));
+                    }
                     Element::Sprite { variants, .. } => {
                         if variants.is_empty() || variants.iter().any(|art| art.trim().is_empty()) {
                             return Err(format!("{} needs non-empty sprite variants", location()));
@@ -121,6 +124,11 @@ pub enum Element {
         text: String,
         #[serde(default)]
         style: TextStyle,
+    },
+    Code {
+        bounds: Bounds,
+        code: String,
+        language: Option<String>,
     },
     Sprite {
         bounds: Bounds,

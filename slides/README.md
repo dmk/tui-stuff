@@ -53,6 +53,7 @@ Each element has `bounds` in the form `[x, y, width, height]`. All four values a
 | `type` | Fields |
 | --- | --- |
 | `text` | `text` and an optional `style` of `body`, `heading`, `display`, `accent`, or `quote`. Display type picks a font to fit the box, with plain text for smaller boxes and Unicode text. Text wraps in its box. |
+| `code` | `code` and an optional `language` such as `rust`, `bash`, or `Dockerfile`. Language names and extensions select syntax highlighting. An absent or unknown language displays plain code. Tabs display as four spaces. |
 | `sprite` | `variants`, an array of ASCII drawings ordered largest to smallest, and an optional `color`. Artbox centers the first variant that fits. Use `\n` for row breaks in a drawing. |
 | `image` | `src`, a raster image path relative to the deck file. Images keep their aspect ratio and sit behind text and sprites. |
 

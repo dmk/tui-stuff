@@ -42,8 +42,8 @@
         { "type": "text", "bounds": [9, 15, 82, 18], "style": "display", "text": "BUILD + RUN" },
         { "type": "text", "bounds": [9, 42, 41, 7], "style": "accent", "text": "Dockerfile" },
         { "type": "text", "bounds": [54, 42, 37, 7], "style": "accent", "text": "In the same directory" },
-        { "type": "text", "bounds": [9, 54, 41, 19], "style": "heading", "text": "FROM alpine:3\nCMD [\"echo\", \"hello from Docker\"]" },
-        { "type": "text", "bounds": [54, 54, 37, 19], "style": "heading", "text": "docker build -t hello .\ndocker run --rm hello" },
+        { "type": "code", "bounds": [9, 54, 41, 19], "language": "Dockerfile", "code": "FROM alpine:3\nCMD [\"echo\", \"hello from Docker\"]" },
+        { "type": "code", "bounds": [54, 54, 37, 19], "language": "bash", "code": "docker build -t hello .\ndocker run --rm hello" },
         { "type": "text", "bounds": [9, 81, 82, 16], "text": "The build tags the image hello. --rm removes the container when it exits." }
       ]
     },
@@ -51,7 +51,7 @@
       "title": "Publish a port",
       "elements": [
         { "type": "text", "bounds": [9, 15, 82, 18], "style": "display", "text": "PORTS" },
-        { "type": "text", "bounds": [9, 34, 82, 11], "style": "heading", "text": "docker run --rm -p 127.0.0.1:8080:80 nginx" },
+        { "type": "code", "bounds": [9, 34, 82, 11], "language": "bash", "code": "docker run --rm -p 127.0.0.1:8080:80 nginx" },
         {
           "type": "sprite",
           "bounds": [9, 46, 82, 29],
@@ -68,7 +68,7 @@
       "title": "Bind-mount a directory",
       "elements": [
         { "type": "text", "bounds": [9, 15, 82, 18], "style": "display", "text": "BIND MOUNTS" },
-        { "type": "text", "bounds": [9, 34, 82, 11], "style": "heading", "text": "docker run --rm -v \"$PWD:/work:ro\" alpine:3 ls /work" },
+        { "type": "code", "bounds": [9, 34, 82, 11], "language": "bash", "code": "docker run --rm -v \"$PWD:/work:ro\" alpine:3 ls /work" },
         {
           "type": "sprite",
           "bounds": [9, 46, 82, 29],

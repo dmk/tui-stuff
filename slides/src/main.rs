@@ -1,4 +1,5 @@
 mod art;
+mod code;
 mod deck;
 mod player;
 mod ui;

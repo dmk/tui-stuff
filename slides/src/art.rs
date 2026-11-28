@@ -1,4 +1,5 @@
 use crate::{
+    code,
     deck::{Accent, Element, TextStyle},
     player::Player,
 };
@@ -10,10 +11,10 @@ use clap::ValueEnum;
 use crossterm::{cursor::MoveTo, queue, terminal};
 use image::DynamicImage;
 use ratatui::{
-    layout::Rect,
+    layout::{Margin, Rect},
     style::{Color, Style},
     text::{Line, Text},
-    widgets::{Paragraph, Wrap},
+    widgets::{Block, Paragraph, Wrap},
     Frame,
 };
 use std::{
@@ -25,6 +26,7 @@ use std::{
 
 const INK: Color = Color::Rgb(246, 244, 250);
 const SOFT: Color = Color::Rgb(177, 182, 199);
+const CODE_BACKGROUND: Color = Color::Rgb(17, 20, 29);
 const KITTY_PREFIX: &str = "\x1b_G";
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -55,6 +57,7 @@ pub struct Art {
     native: bool,
     slide: Option<(usize, Rect, CellSize)>,
     images: BTreeMap<usize, Graphic>,
+    code: BTreeMap<usize, Text<'static>>,
     placements: Vec<(usize, Rect)>,
 }
 
@@ -71,6 +74,7 @@ impl Art {
             native,
             slide: None,
             images: BTreeMap::new(),
+            code: BTreeMap::new(),
             placements: Vec::new(),
         }
     }
@@ -88,6 +92,9 @@ impl Art {
     ) -> u16 {
         let key = (player.current, stage, cell);
         if self.slide != Some(key) {
+            if self.slide.map(|(index, _, _)| index) != Some(player.current) {
+                self.code.clear();
+            }
             self.slide = Some(key);
             self.images.clear();
         }
@@ -115,7 +122,7 @@ impl Art {
         }
 
         let mut max_scroll = 0;
-        for element in elements {
+        for (index, element) in elements.iter().enumerate() {
             match element {
                 Element::Text {
                     bounds,
@@ -130,6 +137,18 @@ impl Art {
                         deck.accent,
                         player.scroll,
                     ));
+                }
+                Element::Code {
+                    bounds,
+                    code,
+                    language,
+                } => {
+                    let text = self
+                        .code
+                        .entry(index)
+                        .or_insert_with(|| code::highlight(code, language.as_deref()));
+                    max_scroll =
+                        max_scroll.max(render_code(frame, bounds.area(stage), text, player.scroll));
                 }
                 Element::Sprite {
                     bounds,
@@ -185,14 +204,42 @@ impl Art {
             return 0;
         }
 
-        let paragraph = Paragraph::new(text).style(style).wrap(Wrap { trim: true });
-        let max_scroll = paragraph
-            .line_count(area.width)
-            .saturating_sub(usize::from(area.height))
-            .min(usize::from(u16::MAX)) as u16;
-        frame.render_widget(paragraph.scroll((scroll.min(max_scroll), 0)), area);
-        max_scroll
+        render_wrapped(
+            frame,
+            area,
+            Paragraph::new(text).style(style).wrap(Wrap { trim: true }),
+            scroll,
+            0,
+        )
     }
+}
+
+fn render_code(frame: &mut Frame, area: Rect, text: &Text<'_>, scroll: u16) -> u16 {
+    frame.render_widget(Block::new().style(Style::new().bg(CODE_BACKGROUND)), area);
+    let horizontal_padding = (area.width / 32).max(u16::from(area.width >= 4));
+    let content = area.inner(Margin::new(horizontal_padding, 0));
+    let paragraph = Paragraph::new(text.clone())
+        .style(Style::new().fg(INK))
+        .wrap(Wrap { trim: false });
+    render_wrapped(frame, content, paragraph, scroll, area.height.div_ceil(8))
+}
+
+fn render_wrapped(
+    frame: &mut Frame,
+    area: Rect,
+    paragraph: Paragraph<'_>,
+    scroll: u16,
+    vertical_padding: u16,
+) -> u16 {
+    let lines = paragraph.line_count(area.width);
+    let spare_rows = usize::from(area.height).saturating_sub(lines.max(1));
+    let padding = vertical_padding.min((spare_rows / 2) as u16);
+    let area = area.inner(Margin::new(0, padding));
+    let max_scroll = lines
+        .saturating_sub(usize::from(area.height))
+        .min(usize::from(u16::MAX)) as u16;
+    frame.render_widget(paragraph.scroll((scroll.min(max_scroll), 0)), area);
+    max_scroll
 }
 
 fn render_sprite(frame: &mut Frame, area: Rect, variants: &[String], color: Accent) {
