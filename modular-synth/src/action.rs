@@ -1,4 +1,7 @@
-use crate::model::*;
+use crate::{
+    midi::{MidiDevice, MidiSource},
+    model::*,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ControlEvent {
@@ -14,6 +17,7 @@ pub enum ModuleEvent {
     Parameter(ParamId, ControlEvent),
     Port(PortId),
     ToggleStep(u8),
+    MidiSource(Option<MidiSource>),
 }
 #[derive(tui_dispatch::Action, Clone, Debug, PartialEq)]
 pub enum Action {
@@ -49,6 +53,11 @@ pub enum Action {
     ValueEditor,
     ValueText(String),
     ApplyValue,
+    MidiFileDialog,
+    MidiPartDialog,
+    DiscoverMidi,
+    MidiDevices(Vec<MidiDevice>),
+    ImportMidi(ModuleId, String),
     TogglePlay,
     ToggleMute,
     ToggleCables,

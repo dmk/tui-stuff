@@ -1,0 +1,434 @@
+{
+  "version": 1,
+  "modules": [
+    {
+      "id": 1,
+      "slot": 0,
+      "kind": "MidiIn",
+      "x": 0,
+      "row": 0,
+      "values": [
+        0.0
+      ],
+      "gates": 65535,
+      "midi": {
+        "Device": {
+          "id": "4240386351",
+          "name": "Launchkey MK4 49 MIDI Out"
+        }
+      }
+    },
+    {
+      "id": 2,
+      "slot": 1,
+      "kind": "Oscillator",
+      "x": 0,
+      "row": 1,
+      "values": [
+        0.52069634,
+        0.49666667,
+        0.33333334
+      ],
+      "gates": 65535
+    },
+    {
+      "id": 3,
+      "slot": 2,
+      "kind": "Output",
+      "x": 116,
+      "row": 0,
+      "values": [
+        0.35
+      ],
+      "gates": 65535
+    },
+    {
+      "id": 4,
+      "slot": 3,
+      "kind": "Envelope",
+      "x": 74,
+      "row": 1,
+      "values": [
+        0.12529238,
+        0.43239188,
+        0.76,
+        0.34447458
+      ],
+      "gates": 65535
+    },
+    {
+      "id": 5,
+      "slot": 4,
+      "kind": "Filter",
+      "x": 26,
+      "row": 1,
+      "values": [
+        0.40435016,
+        0.8,
+        0.8333333,
+        0.06875
+      ],
+      "gates": 65535
+    },
+    {
+      "id": 6,
+      "slot": 5,
+      "kind": "Amplifier",
+      "x": 52,
+      "row": 1,
+      "values": [
+        0.72,
+        1.0
+      ],
+      "gates": 65535
+    },
+    {
+      "id": 7,
+      "slot": 6,
+      "kind": "Lfo",
+      "x": 42,
+      "row": 0,
+      "values": [
+        0.7822929,
+        0.97,
+        1.0
+      ],
+      "gates": 65535
+    },
+    {
+      "id": 8,
+      "slot": 7,
+      "kind": "Oscillator",
+      "x": 0,
+      "row": 2,
+      "values": [
+        0.67121136,
+        0.50458336,
+        0.6666667
+      ],
+      "gates": 65535
+    },
+    {
+      "id": 9,
+      "slot": 8,
+      "kind": "Filter",
+      "x": 26,
+      "row": 2,
+      "values": [
+        0.48486245,
+        0.69473684,
+        0.6,
+        0.1125
+      ],
+      "gates": 65535
+    },
+    {
+      "id": 10,
+      "slot": 9,
+      "kind": "Amplifier",
+      "x": 52,
+      "row": 2,
+      "values": [
+        0.3,
+        1.0
+      ],
+      "gates": 65535
+    },
+    {
+      "id": 11,
+      "slot": 10,
+      "kind": "Lfo",
+      "x": 66,
+      "row": 0,
+      "values": [
+        0.57750034,
+        0.92,
+        1.0
+      ],
+      "gates": 65535
+    },
+    {
+      "id": 12,
+      "slot": 11,
+      "kind": "Oscillator",
+      "x": 90,
+      "row": 0,
+      "values": [
+        0.37018135,
+        0.5,
+        0.0
+      ],
+      "gates": 65535
+    },
+    {
+      "id": 13,
+      "slot": 12,
+      "kind": "Envelope",
+      "x": 74,
+      "row": 2,
+      "values": [
+        0.20566554,
+        0.47542834,
+        0.94,
+        0.3471309
+      ],
+      "gates": 65535
+    },
+    {
+      "id": 14,
+      "slot": 13,
+      "kind": "Amplifier",
+      "x": 102,
+      "row": 1,
+      "values": [
+        0.7,
+        1.0
+      ],
+      "gates": 65535
+    },
+    {
+      "id": 15,
+      "slot": 14,
+      "kind": "Oscillograph",
+      "x": 158,
+      "row": 1,
+      "values": [
+        1.0,
+        0.4,
+        0.48000008,
+        0.0
+      ],
+      "gates": 65535
+    }
+  ],
+  "cables": [
+    {
+      "id": 1,
+      "from": {
+        "module": 1,
+        "port": 0
+      },
+      "to": {
+        "module": 2,
+        "port": 0
+      },
+      "color": 1
+    },
+    {
+      "id": 2,
+      "from": {
+        "module": 1,
+        "port": 0
+      },
+      "to": {
+        "module": 8,
+        "port": 0
+      },
+      "color": 2
+    },
+    {
+      "id": 3,
+      "from": {
+        "module": 1,
+        "port": 0
+      },
+      "to": {
+        "module": 12,
+        "port": 0
+      },
+      "color": 3
+    },
+    {
+      "id": 4,
+      "from": {
+        "module": 1,
+        "port": 1
+      },
+      "to": {
+        "module": 4,
+        "port": 0
+      },
+      "color": 4
+    },
+    {
+      "id": 5,
+      "from": {
+        "module": 1,
+        "port": 1
+      },
+      "to": {
+        "module": 13,
+        "port": 0
+      },
+      "color": 0
+    },
+    {
+      "id": 6,
+      "from": {
+        "module": 7,
+        "port": 1
+      },
+      "to": {
+        "module": 5,
+        "port": 1
+      },
+      "color": 1
+    },
+    {
+      "id": 7,
+      "from": {
+        "module": 11,
+        "port": 1
+      },
+      "to": {
+        "module": 9,
+        "port": 1
+      },
+      "color": 2
+    },
+    {
+      "id": 8,
+      "from": {
+        "module": 2,
+        "port": 2
+      },
+      "to": {
+        "module": 5,
+        "port": 0
+      },
+      "color": 3
+    },
+    {
+      "id": 9,
+      "from": {
+        "module": 5,
+        "port": 2
+      },
+      "to": {
+        "module": 6,
+        "port": 0
+      },
+      "color": 4
+    },
+    {
+      "id": 10,
+      "from": {
+        "module": 8,
+        "port": 2
+      },
+      "to": {
+        "module": 9,
+        "port": 0
+      },
+      "color": 0
+    },
+    {
+      "id": 11,
+      "from": {
+        "module": 9,
+        "port": 2
+      },
+      "to": {
+        "module": 10,
+        "port": 0
+      },
+      "color": 1
+    },
+    {
+      "id": 12,
+      "from": {
+        "module": 4,
+        "port": 1
+      },
+      "to": {
+        "module": 6,
+        "port": 1
+      },
+      "color": 2
+    },
+    {
+      "id": 13,
+      "from": {
+        "module": 4,
+        "port": 1
+      },
+      "to": {
+        "module": 10,
+        "port": 1
+      },
+      "color": 3
+    },
+    {
+      "id": 14,
+      "from": {
+        "module": 12,
+        "port": 2
+      },
+      "to": {
+        "module": 14,
+        "port": 0
+      },
+      "color": 4
+    },
+    {
+      "id": 15,
+      "from": {
+        "module": 13,
+        "port": 1
+      },
+      "to": {
+        "module": 14,
+        "port": 1
+      },
+      "color": 0
+    },
+    {
+      "id": 17,
+      "from": {
+        "module": 10,
+        "port": 2
+      },
+      "to": {
+        "module": 3,
+        "port": 0
+      },
+      "color": 2
+    },
+    {
+      "id": 18,
+      "from": {
+        "module": 14,
+        "port": 2
+      },
+      "to": {
+        "module": 3,
+        "port": 0
+      },
+      "color": 3
+    },
+    {
+      "id": 19,
+      "from": {
+        "module": 6,
+        "port": 2
+      },
+      "to": {
+        "module": 15,
+        "port": 0
+      },
+      "color": 4
+    },
+    {
+      "id": 20,
+      "from": {
+        "module": 15,
+        "port": 1
+      },
+      "to": {
+        "module": 3,
+        "port": 0
+      },
+      "color": 0
+    }
+  ]
+}

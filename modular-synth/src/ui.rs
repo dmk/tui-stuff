@@ -2,6 +2,7 @@ use crate::{
     action::{Action, ControlEvent, ModuleEvent},
     audio::Shared,
     components::*,
+    midi::MidiSource,
     model::*,
     monitor::{ScopeDisplay, Sweep},
     state::{AppState, Overlay},
@@ -10,6 +11,7 @@ use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers, MouseButton, 
 use ratatui::{layout::Rect, style::Color, text::Line, Frame};
 use std::{
     collections::HashMap,
+    ops::Range,
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -503,11 +505,7 @@ impl Ui {
                                     module: m.id,
                                     port: p,
                                 })),
-                                ControlKind::Button => Some(if m.kind == ModuleKind::Output {
-                                    Action::ToggleMute
-                                } else {
-                                    Action::TogglePlay
-                                }),
+                                ControlKind::Button(button) => Some(self.button_action(m, button)),
                                 ControlKind::Steps if shift => Some(Action::Module(
                                     m.id,
                                     ModuleEvent::ToggleStep(s.step_cursor),
@@ -738,11 +736,9 @@ impl Ui {
                                     }
                                 }
                             }
-                            ControlKind::Button => actions.push(if m.kind == ModuleKind::Output {
-                                Action::ToggleMute
-                            } else {
-                                Action::TogglePlay
-                            }),
+                            ControlKind::Button(button) => {
+                                actions.push(self.button_action(m, button))
+                            }
                             ControlKind::Steps => {
                                 let step = h.step.unwrap_or(0);
                                 actions.push(Action::StepFocus(step));
@@ -819,8 +815,81 @@ impl Ui {
         };
         vec![Action::CloseOverlay, action]
     }
+    fn button_action(&mut self, module: &Module, button: ButtonKind) -> Action {
+        match button {
+            ButtonKind::Run => Action::TogglePlay,
+            ButtonKind::Mute => Action::ToggleMute,
+            ButtonKind::LoadMidi => {
+                self.input = TextInput::default();
+                Action::MidiFileDialog
+            }
+            ButtonKind::MidiPart => Action::MidiPartDialog,
+            ButtonKind::MidiDevice => Action::DiscoverMidi,
+            ButtonKind::Toggle(id) => Action::Module(
+                module.id,
+                ModuleEvent::Parameter(
+                    id,
+                    ControlEvent::SetNormalized(if module.values[id.0 as usize] < 0.5 {
+                        1.
+                    } else {
+                        0.
+                    }),
+                ),
+            ),
+        }
+    }
+    fn overlay_choice(&mut self, s: &AppState, index: usize, area: Rect) -> Vec<Action> {
+        let source = match s.overlay {
+            Overlay::Menu => return self.menu_action(index, area),
+            Overlay::Picker => {
+                if let Some(kind) = s.available().get(index) {
+                    self.placement = Some(*kind);
+                    return vec![Action::CloseOverlay];
+                }
+                return vec![];
+            }
+            Overlay::MidiPart => {
+                let Some(MidiSource::File(clip)) =
+                    s.selected_module().and_then(|m| m.midi.as_ref())
+                else {
+                    return vec![];
+                };
+                let mut clip = clip.clone();
+                clip.part = index;
+                Some(MidiSource::File(clip))
+            }
+            Overlay::MidiDevice => index
+                .checked_sub(1)
+                .and_then(|i| s.midi_devices.get(i))
+                .cloned()
+                .map(MidiSource::Device),
+            _ => return vec![],
+        };
+        s.selected
+            .map(|id| vec![Action::Module(id, ModuleEvent::MidiSource(source))])
+            .unwrap_or_default()
+    }
     fn overlay_event(&mut self, event: &Event, area: Rect, s: &AppState) -> Vec<Action> {
         let panel = modal_rect(area, s.overlay);
+        let count = overlay_count(s);
+        if let Event::Paste(text) = event {
+            if matches!(
+                s.overlay,
+                Overlay::Value | Overlay::MidiFile | Overlay::Picker
+            ) {
+                let text: String = text.chars().filter(|ch| !ch.is_control()).collect();
+                let end = tui_dispatch::process_raw_event(tui_dispatch::RawEvent::Key(
+                    crossterm::event::KeyEvent::new(KeyCode::End, KeyModifiers::NONE),
+                ));
+                let _ = self.input.handle_event(&end, input_props(&text, s.overlay));
+                self.replace_value = false;
+                return vec![if s.overlay == Overlay::Picker {
+                    Action::Query(text)
+                } else {
+                    Action::ValueText(text)
+                }];
+            }
+        }
         let raw = match event {
             Event::Key(k) => Some(tui_dispatch::process_raw_event(
                 tui_dispatch::RawEvent::Key(*k),
@@ -838,11 +907,19 @@ impl Ui {
                     vec![]
                 };
             }
-            if s.overlay == Overlay::Value {
+            if matches!(s.overlay, Overlay::Value | Overlay::MidiFile) {
                 if k.code == KeyCode::Enter {
-                    return vec![Action::ApplyValue];
+                    return if s.overlay == Overlay::Value {
+                        vec![Action::ApplyValue]
+                    } else if let Some(id) = s.selected {
+                        vec![Action::ImportMidi(id, s.value_text.clone())]
+                    } else {
+                        vec![]
+                    };
                 }
-                let replace = self.replace_value && matches!(k.code, KeyCode::Char(_));
+                let replace = s.overlay == Overlay::Value
+                    && self.replace_value
+                    && matches!(k.code, KeyCode::Char(_));
                 if replace {
                     self.input = TextInput::default();
                 }
@@ -851,7 +928,7 @@ impl Ui {
                         .input
                         .handle_event(
                             &raw,
-                            input_props(if replace { "" } else { &s.value_text }, true),
+                            input_props(if replace { "" } else { &s.value_text }, s.overlay),
                         )
                         .into_iter()
                         .collect();
@@ -859,11 +936,6 @@ impl Ui {
                     return result;
                 }
             }
-            let count = if s.overlay == Overlay::Menu {
-                MENU.len()
-            } else {
-                s.available().len()
-            };
             let next = match k.code {
                 KeyCode::Down => Some((s.overlay_index + 1) % count.max(1)),
                 KeyCode::Up => Some((s.overlay_index + count.max(1) - 1) % count.max(1)),
@@ -878,40 +950,38 @@ impl Ui {
             if let Some(i) = next {
                 return vec![Action::OverlayIndex(i)];
             }
-            if k.code == KeyCode::Enter {
-                if s.overlay == Overlay::Menu {
-                    return self.menu_action(s.overlay_index, area);
-                }
-                if let Some(kind) = s.available().get(s.overlay_index) {
-                    self.placement = Some(*kind);
-                    return vec![Action::CloseOverlay];
-                }
+            if k.code == KeyCode::Enter && s.overlay_index < count {
+                return self.overlay_choice(s, s.overlay_index, area);
             }
             if s.overlay == Overlay::Picker {
                 if let Some(raw) = raw {
                     return self
                         .input
-                        .handle_event(&raw, input_props(&s.query, false))
+                        .handle_event(&raw, input_props(&s.query, Overlay::Picker))
                         .into_iter()
                         .collect();
                 }
             }
         }
         if let Event::Mouse(m) = event {
-            if m.kind == MouseEventKind::Down(MouseButton::Left) {
-                if !panel.contains((m.column, m.row).into()) {
+            let inside = panel.contains((m.column, m.row).into());
+            match m.kind {
+                MouseEventKind::Down(MouseButton::Left) if !inside => {
                     return vec![Action::CloseOverlay];
                 }
-                let row = m.row.saturating_sub(panel.y + 4) as usize;
-                if s.overlay == Overlay::Menu && row < MENU.len() {
-                    return self.menu_action(row, area);
-                }
-                if s.overlay == Overlay::Picker {
-                    if let Some(kind) = s.available().get(row) {
-                        self.placement = Some(*kind);
-                        return vec![Action::CloseOverlay];
+                MouseEventKind::Down(MouseButton::Left) if m.row >= panel.y + 4 => {
+                    let row = usize::from(m.row - panel.y - 4);
+                    if let Some(index) = list_window(panel, count, s.overlay_index).nth(row) {
+                        return self.overlay_choice(s, index, area);
                     }
                 }
+                MouseEventKind::ScrollUp if inside && count > 0 => {
+                    return vec![Action::OverlayIndex(s.overlay_index.saturating_sub(1))];
+                }
+                MouseEventKind::ScrollDown if inside && count > 0 => {
+                    return vec![Action::OverlayIndex((s.overlay_index + 1).min(count - 1))];
+                }
+                _ => {}
             }
         }
         vec![]
@@ -956,6 +1026,9 @@ impl Ui {
         }
         let peak = shared.peak();
         let step = shared.step.load(std::sync::atomic::Ordering::Relaxed);
+        let transport_us = shared
+            .transport_us
+            .load(std::sync::atomic::Ordering::Relaxed);
         let mut foreground_knobs = Vec::new();
         for m in &s.patch.modules {
             let p = view.camera.screen(m.origin());
@@ -1015,6 +1088,7 @@ impl Ui {
                     playing: s.playing,
                     step,
                     step_cursor: s.step_cursor,
+                    transport_us,
                     monitor: &self.monitor,
                     scope,
                     foreground_knobs: &mut foreground_knobs,
@@ -1303,32 +1377,65 @@ impl Ui {
                 Overlay::Menu => "MODULAR / RACK",
                 Overlay::Picker => "ADD MODULE",
                 Overlay::Value => "PARAMETER VALUE",
+                Overlay::MidiFile => "LOAD MIDI FILE",
+                Overlay::MidiPart => "SELECT MIDI PART",
+                Overlay::MidiDevice => "SELECT MIDI DEVICE",
                 _ => "CONTROLS",
             };
             screen_text(f, r, x, y, title, CABLE_COLORS[1]);
             match s.overlay {
-                Overlay::Menu | Overlay::Picker => {
-                    let items: Vec<Line<'static>> = if s.overlay == Overlay::Menu {
-                        MENU.iter().map(|s| Line::from(*s)).collect()
-                    } else {
-                        s.available()
+                Overlay::Menu | Overlay::Picker | Overlay::MidiPart | Overlay::MidiDevice => {
+                    let items: Vec<Line<'static>> = match s.overlay {
+                        Overlay::Menu => MENU.iter().map(|s| Line::from(*s)).collect(),
+                        Overlay::Picker => s
+                            .available()
                             .iter()
                             .map(|kind| {
                                 Line::from(format!(
-                                    "{:<15} {}",
+                                    "{:<17} {}",
                                     kind.spec().name,
                                     kind.spec().subtitle
                                 ))
                             })
-                            .collect()
+                            .collect(),
+                        Overlay::MidiPart => {
+                            match s.selected_module().and_then(|module| module.midi.as_ref()) {
+                                Some(MidiSource::File(clip)) => clip
+                                    .song
+                                    .parts
+                                    .iter()
+                                    .map(|part| Line::from(part.label()))
+                                    .collect(),
+                                _ => vec![],
+                            }
+                        }
+                        Overlay::MidiDevice => std::iter::once(Line::from("Disconnect"))
+                            .chain(s.midi_devices.iter().map(|device| {
+                                if s.midi_devices
+                                    .iter()
+                                    .any(|other| other.name == device.name && other.id != device.id)
+                                {
+                                    Line::from(format!("{} ({})", device.name, device.id))
+                                } else {
+                                    Line::from(device.name.clone())
+                                }
+                            }))
+                            .collect(),
+                        _ => unreachable!(),
                     };
                     if s.overlay == Overlay::Picker {
                         self.input.render(
                             f,
                             Rect::new(r.x + 2, r.y + 2, r.width.saturating_sub(4), 1),
-                            input_props(&s.query, false),
+                            input_props(&s.query, Overlay::Picker),
                         );
                     }
+                    if s.overlay == Overlay::MidiDevice && s.midi_devices.is_empty() {
+                        screen_text(f, r, x, y + 1, "No MIDI inputs detected", MUTED);
+                    }
+                    let visible = list_window(r, items.len(), s.overlay_index);
+                    let first = visible.start;
+                    let items = &items[visible];
                     self.list.render(
                         f,
                         Rect::new(
@@ -1339,15 +1446,15 @@ impl Ui {
                         ),
                         SelectListProps {
                             count: items.len(),
-                            items: &items,
-                            selected: s.overlay_index,
+                            items,
+                            selected: s.overlay_index.saturating_sub(first),
                             is_focused: true,
                             style: SelectListStyle::minimal(),
                             behavior: SelectListBehavior {
                                 show_scrollbar: false,
                                 wrap_navigation: true,
                             },
-                            on_select: Rc::new(Action::OverlayIndex),
+                            on_select: Rc::new(move |i| Action::OverlayIndex(first + i)),
                             render_item: &|line| line.clone(),
                         },
                     );
@@ -1368,9 +1475,20 @@ impl Ui {
                     self.input.render(
                         f,
                         Rect::new(r.x + 2, r.y + 4, r.width.saturating_sub(4), 1),
-                        input_props(&s.value_text, true),
+                        input_props(&s.value_text, Overlay::Value),
                     );
                     screen_text(f, r, x, y + 6, "enter apply    esc cancel", MUTED);
+                }
+                Overlay::MidiFile => {
+                    self.input.render(
+                        f,
+                        Rect::new(r.x + 2, r.y + 3, r.width.saturating_sub(4), 1),
+                        input_props(&s.value_text, Overlay::MidiFile),
+                    );
+                    screen_text(f, r, x, y + 4, "enter load    esc cancel", MUTED);
+                    if !s.notice.is_empty() {
+                        screen_text(f, r, x, y + 6, &s.notice, CABLE_COLORS[0]);
+                    }
                 }
                 Overlay::Help => {
                     let rows = [
@@ -1420,13 +1538,32 @@ impl Ui {
         );
     }
 }
-fn input_props(value: &str, numeric: bool) -> TextInputProps<'_, Action> {
+fn overlay_count(s: &AppState) -> usize {
+    match s.overlay {
+        Overlay::Menu => MENU.len(),
+        Overlay::Picker => s.available().len(),
+        Overlay::MidiPart => match s.selected_module().and_then(|module| module.midi.as_ref()) {
+            Some(MidiSource::File(clip)) => clip.song.parts.len(),
+            _ => 0,
+        },
+        Overlay::MidiDevice => s.midi_devices.len() + 1,
+        _ => 0,
+    }
+}
+
+fn list_window(panel: Rect, count: usize, selected: usize) -> Range<usize> {
+    let visible = usize::from(panel.height.saturating_sub(5)).min(count);
+    let first = selected.saturating_sub(visible / 2).min(count - visible);
+    first..first + visible
+}
+
+fn input_props(value: &str, overlay: Overlay) -> TextInputProps<'_, Action> {
     TextInputProps {
         value,
-        placeholder: if numeric {
-            "value"
-        } else {
-            "search modules…"
+        placeholder: match overlay {
+            Overlay::Value => "value",
+            Overlay::MidiFile => "path to a .mid file…",
+            _ => "search modules…",
         },
         is_focused: true,
         style: tui_dispatch_components::TextInputStyle {
@@ -1438,10 +1575,10 @@ fn input_props(value: &str, numeric: bool) -> TextInputProps<'_, Action> {
             },
             ..Default::default()
         },
-        on_change: if numeric {
-            Rc::new(Action::ValueText)
-        } else {
+        on_change: if overlay == Overlay::Picker {
             Rc::new(Action::Query)
+        } else {
+            Rc::new(Action::ValueText)
         },
         on_submit: Rc::new(|_| Action::ApplyValue),
         on_cursor_move: None,
@@ -1452,7 +1589,9 @@ pub fn modal_rect(area: Rect, overlay: Overlay) -> Rect {
     let (w, h) = match overlay {
         Overlay::Help => (52, 25),
         Overlay::Value => (38, 10),
-        Overlay::Picker => (50, 13),
+        Overlay::Picker => (55, 19),
+        Overlay::MidiFile => (66, 10),
+        Overlay::MidiPart | Overlay::MidiDevice => (55, 14),
         _ => (38, 18),
     };
     let width = w.min(area.width);

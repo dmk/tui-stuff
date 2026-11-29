@@ -209,14 +209,16 @@ static SEQUENCER: ModuleSpec = ModuleSpec {
     ports: &[
         output("PITCH", SignalKind::Control),
         output("GATE", SignalKind::Gate),
+        input("CLOCK", SignalKind::Gate, 0.),
     ],
     controls: &[
         knob(3, 4, 0),
         knob(16, 4, 1),
-        control(30, 5, ControlKind::Button),
+        control(30, 5, ControlKind::Button(ButtonKind::Run)),
         control(4, 11, ControlKind::Steps),
         port(5, 20, 0),
         port(27, 20, 1),
+        port(16, 20, 2),
     ],
 };
 static OUTPUT: ModuleSpec = ModuleSpec {
@@ -232,7 +234,7 @@ static OUTPUT: ModuleSpec = ModuleSpec {
     controls: &[
         knob(2, 4, 0),
         control(13, 4, ControlKind::Meter),
-        control(3, 12, ControlKind::Button),
+        control(3, 12, ControlKind::Button(ButtonKind::Mute)),
         port(2, 19, 0),
     ],
 };
@@ -269,6 +271,103 @@ static OSCILLOGRAPH: ModuleSpec = ModuleSpec {
     ],
 };
 
+const NOTE_OUTPUTS: &[PortSpec] = &[
+    output("PITCH", SignalKind::Control),
+    output("GATE", SignalKind::Gate),
+    output("VELOCITY", SignalKind::Control),
+];
+
+static MIDI_FILE: ModuleSpec = ModuleSpec {
+    name: "MIDI FILE PLAYER",
+    subtitle: "imported note sequences",
+    width: 40,
+    accent: (151, 189, 217),
+    parameters: &[p("LOOP", "", 1., linear(0., 1.))],
+    ports: NOTE_OUTPUTS,
+    controls: &[
+        control(2, 14, ControlKind::Button(ButtonKind::LoadMidi)),
+        control(14, 14, ControlKind::Button(ButtonKind::MidiPart)),
+        control(26, 14, ControlKind::Button(ButtonKind::Toggle(ParamId(0)))),
+        port(2, 19, 0),
+        port(14, 19, 1),
+        port(26, 19, 2),
+    ],
+};
+
+static DELAY: ModuleSpec = ModuleSpec {
+    name: "DELAY",
+    subtitle: "echo with feedback",
+    width: 34,
+    accent: (169, 146, 193),
+    parameters: &[
+        p("Time", "ms", 0.54, log(10., 2000.)),
+        p("Feedback", "%", 0.37, linear(0., 95.)),
+        p("Mix", "%", 0.35, linear(0., 100.)),
+    ],
+    ports: &[
+        input("IN", SignalKind::Audio, 0.),
+        output("OUT", SignalKind::Audio),
+    ],
+    controls: &[
+        knob(2, 5, 0),
+        knob(12, 5, 1),
+        knob(22, 5, 2),
+        port(2, 19, 0),
+        port(24, 19, 1),
+    ],
+};
+
+static CLOCK: ModuleSpec = ModuleSpec {
+    name: "CLOCK / DIVIDER",
+    subtitle: "quarter, eighth, and sixteenth notes",
+    width: 30,
+    accent: (193, 174, 125),
+    parameters: &[p("Tempo", "BPM", 1. / 3., linear(30., 300.))],
+    ports: &[
+        output("1/4", SignalKind::Trigger),
+        output("1/8", SignalKind::Trigger),
+        output("1/16", SignalKind::Trigger),
+    ],
+    controls: &[
+        knob(2, 5, 0),
+        port(2, 19, 0),
+        port(11, 19, 1),
+        port(20, 19, 2),
+    ],
+};
+
+static NOISE: ModuleSpec = ModuleSpec {
+    name: "NOISE GENERATOR",
+    subtitle: "white and pink noise",
+    width: 24,
+    accent: (167, 180, 149),
+    parameters: &[p("Level", "%", 0.6, linear(0., 100.))],
+    ports: &[
+        output("WHITE", SignalKind::Audio),
+        output("PINK", SignalKind::Audio),
+    ],
+    controls: &[knob(2, 5, 0), port(2, 19, 0), port(13, 19, 1)],
+};
+
+static MIDI_IN: ModuleSpec = ModuleSpec {
+    name: "LIVE MIDI IN",
+    subtitle: "keyboard and controller input",
+    width: 34,
+    accent: (139, 191, 169),
+    parameters: &[ParamSpec {
+        quantum: 1. / 15.,
+        ..p("Channel", "", 0., ParamScale::Integer { min: 1, max: 16 })
+    }],
+    ports: NOTE_OUTPUTS,
+    controls: &[
+        control(2, 6, ControlKind::Button(ButtonKind::MidiDevice)),
+        knob(15, 5, 0),
+        port(2, 19, 0),
+        port(12, 19, 1),
+        port(22, 19, 2),
+    ],
+};
+
 pub fn spec(kind: ModuleKind) -> &'static ModuleSpec {
     match kind {
         ModuleKind::Oscillator => &OSCILLATOR,
@@ -279,6 +378,11 @@ pub fn spec(kind: ModuleKind) -> &'static ModuleSpec {
         ModuleKind::Sequencer => &SEQUENCER,
         ModuleKind::Output => &OUTPUT,
         ModuleKind::Oscillograph => &OSCILLOGRAPH,
+        ModuleKind::MidiFile => &MIDI_FILE,
+        ModuleKind::Delay => &DELAY,
+        ModuleKind::Clock => &CLOCK,
+        ModuleKind::Noise => &NOISE,
+        ModuleKind::MidiIn => &MIDI_IN,
     }
 }
 macro_rules! definitions {
@@ -293,5 +397,10 @@ definitions!(
     Lfo,
     Sequencer,
     Output,
-    Oscillograph
+    Oscillograph,
+    MidiFile,
+    Delay,
+    Clock,
+    Noise,
+    MidiIn
 );

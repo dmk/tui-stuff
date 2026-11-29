@@ -1,11 +1,15 @@
 use crossterm::{
-    event::{self, DisableFocusChange, DisableMouseCapture, EnableFocusChange, EnableMouseCapture},
+    event::{
+        self, DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste,
+        EnableFocusChange, EnableMouseCapture,
+    },
     execute,
 };
 use modular_synth::{
-    action::Action,
+    action::{Action, ModuleEvent},
     audio::{self, Audio, Shared},
     export,
+    midi::{self, MidiClip, MidiSource},
     reducer::reducer,
     state::{AppState, Overlay},
     ui::Ui,
@@ -21,10 +25,25 @@ use tui_dispatch::Store;
 struct Restore;
 impl Drop for Restore {
     fn drop(&mut self) {
-        let _ = execute!(io::stdout(), DisableMouseCapture, DisableFocusChange);
+        let _ = execute!(
+            io::stdout(),
+            DisableMouseCapture,
+            DisableFocusChange,
+            DisableBracketedPaste
+        );
         ratatui::restore();
     }
 }
+fn midi_path(value: &str) -> PathBuf {
+    let value = value.trim();
+    if let Some(relative) = value.strip_prefix("~/") {
+        if let Some(home) = std::env::var_os("HOME") {
+            return PathBuf::from(home).join(relative);
+        }
+    }
+    value.into()
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut patch_path = PathBuf::from("rack.patch.json");
     let mut silent = false;
@@ -132,6 +151,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut terminal = ratatui::try_init()?;
     let _restore = Restore;
     execute!(io::stdout(), EnableMouseCapture, EnableFocusChange)?;
+    match execute!(io::stdout(), EnableBracketedPaste) {
+        Err(error) if error.kind() == io::ErrorKind::Unsupported => {}
+        result => result?,
+    }
     let mut ui = Ui::default();
     let silent_shared = Shared::default();
     let mut saved_revision = state.revision;
@@ -191,6 +214,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             store.dispatch(Action::Notice(e.to_string()));
                         }
                     },
+                    Action::ImportMidi(id, path) => match MidiClip::load(&midi_path(&path)) {
+                        Ok(clip) => {
+                            store.dispatch(Action::Module(
+                                id,
+                                ModuleEvent::MidiSource(Some(MidiSource::File(clip))),
+                            ));
+                        }
+                        Err(error) => {
+                            store.dispatch(Action::Notice(error));
+                        }
+                    },
+                    Action::DiscoverMidi => match midi::devices() {
+                        Ok(devices) => {
+                            store.dispatch(Action::MidiDevices(devices));
+                        }
+                        Err(error) => {
+                            store.dispatch(Action::Notice(format!(
+                                "MIDI inputs unavailable: {error}"
+                            )));
+                        }
+                    },
                     _ => {
                         store.dispatch(action);
                     }
@@ -203,6 +247,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             last_edit = Instant::now();
         }
         if let Some(a) = &mut audio {
+            a.poll_midi();
             if audio_revision != store.state().revision || audio_topology != store.state().topology
             {
                 match a.update(store.state(), audio_topology != store.state().topology) {

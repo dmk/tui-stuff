@@ -1,4 +1,4 @@
-use crate::model::*;
+use crate::{midi::MidiDevice, model::*};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Overlay {
@@ -8,6 +8,9 @@ pub enum Overlay {
     Picker,
     Help,
     Value,
+    MidiFile,
+    MidiPart,
+    MidiDevice,
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Camera {
@@ -45,6 +48,7 @@ pub struct AppState {
     pub overlay_index: usize,
     pub query: String,
     pub value_text: String,
+    pub midi_devices: Vec<MidiDevice>,
     pub notice: String,
     pub pending_port: Option<Endpoint>,
     pub playing: bool,
@@ -71,6 +75,7 @@ impl Default for AppState {
             overlay_index: 0,
             query: String::new(),
             value_text: String::new(),
+            midi_devices: Vec::new(),
             notice: String::new(),
             pending_port: None,
             playing: true,

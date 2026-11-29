@@ -1,5 +1,6 @@
 use crate::{
     action::{Action, ControlEvent, ModuleEvent},
+    midi::MidiSource,
     model::*,
     state::{AppState, Overlay},
 };
@@ -130,6 +131,23 @@ pub fn reducer(s: &mut AppState, action: Action) -> ReducerResult {
             s.changed(false);
             s.commit();
         }
+        Action::Module(id, ModuleEvent::MidiSource(source)) => {
+            let Some(module) = s.patch.module(id) else {
+                return ReducerResult::unchanged();
+            };
+            if !module.accepts_midi(source.as_ref()) {
+                s.notice = "Invalid MIDI source for this module".into();
+            } else {
+                if module.midi != source {
+                    s.begin();
+                    s.patch.module_mut(id).unwrap().midi = source;
+                    s.changed(true);
+                    s.commit();
+                }
+                s.notice.clear();
+                s.overlay = Overlay::None;
+            }
+        }
         Action::Module(..) => {}
         Action::Select(id) => {
             s.selected = id.filter(|id| s.patch.module(*id).is_some());
@@ -219,6 +237,7 @@ pub fn reducer(s: &mut AppState, action: Action) -> ReducerResult {
                     let new = s.patch.module_mut(s.selected.unwrap()).unwrap();
                     new.values = m.values;
                     new.gates = m.gates;
+                    new.midi = m.midi;
                 }
             }
         }
@@ -351,6 +370,37 @@ pub fn reducer(s: &mut AppState, action: Action) -> ReducerResult {
             }
         }
         Action::ValueText(text) => s.value_text = text,
+        Action::MidiFileDialog => {
+            if s.selected_module()
+                .is_some_and(|module| module.kind == ModuleKind::MidiFile)
+            {
+                s.value_text.clear();
+                s.notice.clear();
+                s.overlay = Overlay::MidiFile;
+            }
+        }
+        Action::MidiPartDialog => {
+            if let Some(MidiSource::File(clip)) = s.selected_module().and_then(|m| m.midi.as_ref())
+            {
+                s.overlay_index = clip.part;
+                s.overlay = Overlay::MidiPart;
+            } else {
+                s.notice = "Load a MIDI file first".into();
+            }
+        }
+        Action::MidiDevices(devices) => {
+            if let Some(module) = s.selected_module().filter(|m| m.kind == ModuleKind::MidiIn) {
+                s.overlay_index = match &module.midi {
+                    Some(MidiSource::Device(selected)) => devices
+                        .iter()
+                        .position(|device| device == selected)
+                        .map_or(0, |index| index + 1),
+                    _ => 0,
+                };
+                s.midi_devices = devices;
+                s.overlay = Overlay::MidiDevice;
+            }
+        }
         Action::ApplyValue => {
             if let Some((id, p, _)) = s.focused_parameter() {
                 if let Some(m) = s.patch.module(id) {
@@ -439,7 +489,11 @@ pub fn reducer(s: &mut AppState, action: Action) -> ReducerResult {
             s.overlay = Overlay::None;
         }
         Action::Notice(text) => s.notice = text,
-        Action::Save | Action::Open | Action::Quit => {}
+        Action::Save
+        | Action::Open
+        | Action::DiscoverMidi
+        | Action::ImportMidi(..)
+        | Action::Quit => {}
     }
     ReducerResult::changed()
 }

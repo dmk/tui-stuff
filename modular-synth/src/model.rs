@@ -1,3 +1,4 @@
+use crate::midi::MidiSource;
 use serde::{Deserialize, Serialize};
 
 pub const RACK_HEIGHT: i32 = 24;
@@ -35,9 +36,14 @@ pub enum ModuleKind {
     Sequencer,
     Output,
     Oscillograph,
+    MidiFile,
+    Delay,
+    Clock,
+    Noise,
+    MidiIn,
 }
 impl ModuleKind {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 13] = [
         Self::Oscillator,
         Self::Filter,
         Self::Amplifier,
@@ -46,6 +52,11 @@ impl ModuleKind {
         Self::Sequencer,
         Self::Output,
         Self::Oscillograph,
+        Self::MidiFile,
+        Self::Delay,
+        Self::Clock,
+        Self::Noise,
+        Self::MidiIn,
     ];
     pub fn spec(self) -> &'static ModuleSpec {
         crate::catalog::spec(self)
@@ -55,6 +66,7 @@ impl ModuleKind {
 #[derive(Clone, Copy, Debug)]
 pub enum ParamScale {
     Linear { min: f32, max: f32 },
+    Integer { min: u8, max: u8 },
     Logarithmic { min: f32, max: f32 },
     Bipolar { extent: f32 },
     Stepped { labels: &'static [&'static str] },
@@ -64,6 +76,7 @@ impl ParamScale {
         let n = n.clamp(0., 1.);
         match self {
             Self::Linear { min, max } => min + n * (max - min),
+            Self::Integer { min, max } => f32::from(min) + (n * f32::from(max - min)).round(),
             Self::Logarithmic { min, max } => min * (max / min).powf(n),
             Self::Bipolar { extent } => (n * 2. - 1.) * extent,
             Self::Stepped { labels } => (n * labels.len().saturating_sub(1) as f32).round(),
@@ -72,6 +85,9 @@ impl ParamScale {
     pub fn normalized(self, value: f32) -> f32 {
         match self {
             Self::Linear { min, max } => (value - min) / (max - min),
+            Self::Integer { min, max } => {
+                (value.round() - f32::from(min)) / f32::from((max - min).max(1))
+            }
             Self::Logarithmic { min, max } => (value.max(min) / min).ln() / (max / min).ln(),
             Self::Bipolar { extent } => (value / extent + 1.) * 0.5,
             Self::Stepped { labels } => value / labels.len().saturating_sub(1).max(1) as f32,
@@ -93,6 +109,9 @@ impl ParamSpec {
         let v = self.scale.physical(n);
         if let ParamScale::Stepped { labels } = self.scale {
             return labels[v as usize].into();
+        }
+        if matches!(self.scale, ParamScale::Integer { .. }) {
+            return format!("{v:.0} {}", self.unit).trim_end().to_owned();
         }
         if self.unit == "Hz" && v >= 1000. {
             format!("{:.2} kHz", v / 1000.)
@@ -139,11 +158,21 @@ impl PortSpec {
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ButtonKind {
+    Run,
+    Mute,
+    LoadMidi,
+    MidiPart,
+    MidiDevice,
+    Toggle(ParamId),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ControlKind {
     Knob(ParamId),
     Slider(ParamId),
     Switch(ParamId),
-    Button,
+    Button(ButtonKind),
     Port(PortId),
     Meter,
     Steps,
@@ -154,7 +183,7 @@ impl ControlKind {
             Self::Knob(_) => (9, 6),
             Self::Slider(_) => (7, 6),
             Self::Switch(_) => (9, 3),
-            Self::Button => (8, 3),
+            Self::Button(_) => (8, 3),
             Self::Port(_) => (7, 3),
             Self::Meter => (8, 7),
             Self::Steps => (32, 8),
@@ -199,6 +228,8 @@ pub struct Module {
     pub row: i32,
     pub values: Vec<f32>,
     pub gates: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub midi: Option<MidiSource>,
 }
 impl Module {
     pub fn new(id: ModuleId, slot: u8, kind: ModuleKind, x: i32, row: i32) -> Self {
@@ -210,10 +241,19 @@ impl Module {
             row,
             values: kind.spec().parameters.iter().map(|p| p.default).collect(),
             gates: 0xffff,
+            midi: None,
         }
     }
     pub fn origin(&self) -> Point {
         Point::new(self.x as f32, (self.row * ROW_PITCH) as f32)
+    }
+    pub(crate) fn accepts_midi(&self, source: Option<&MidiSource>) -> bool {
+        match (source, self.kind) {
+            (None, ModuleKind::MidiFile | ModuleKind::MidiIn) => true,
+            (Some(MidiSource::File(clip)), ModuleKind::MidiFile) => clip.valid(),
+            (Some(MidiSource::Device(device)), ModuleKind::MidiIn) => device.valid(),
+            _ => false,
+        }
     }
     pub fn port_position(&self, port: PortId) -> Option<Point> {
         self.kind.spec().controls.iter().find_map(|c| {
@@ -356,6 +396,9 @@ impl Patch {
                     .any(|v| !v.is_finite() || !(0. ..=1.).contains(v))
             {
                 return Err("Patch contains invalid module data".into());
+            }
+            if m.midi.is_some() && !m.accepts_midi(m.midi.as_ref()) {
+                return Err("Patch contains invalid MIDI data".into());
             }
         }
         for (i, c) in self.cables.iter().enumerate() {

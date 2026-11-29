@@ -56,6 +56,16 @@ Hovering a knob reveals its exact value and units. Hovering a jack or cable iden
 
 Patches autosave after edits settle to `rack.patch.json` in the current directory and reload on startup. Use `--patch PATH` to choose another file, `--no-autosave` for explicit saves, or `--silent` to edit without opening an audio device. If audio initialization fails, editing remains available and a notice reports the error. On Linux, building the audio backend requires ALSA development headers.
 
+## MIDI and rhythm
+
+- **MIDI File Player.** Add it with `a`, activate **LOAD**, and enter or paste the path to a type 0 or type 1 `.mid` file. Use **PART** to select a track and channel, and **LOOP** to repeat the full file. `Space` stops the transport and rewinds the clip. To play two parts together, duplicate the module, choose another part, then stop and start the transport. Imports retain the file's note timing and tempo changes. The patch stores the imported notes, so it can reopen without the original file.
+- **Live MIDI In.** Choose a keyboard or virtual port with **DEVICE** and select its MIDI channel. It responds while the transport is stopped and supports sustain. Choose **Disconnect** in the device picker to release the port.
+- **Clock / Divider.** Set **Tempo** and patch the `1/4`, `1/8`, or `1/16` trigger to a sequencer's **CLOCK** jack, an envelope, or an LFO's reset input. A connected sequencer advances on incoming pulses. An unpatched sequencer uses its own tempo.
+- **Noise Generator.** Patch **WHITE** or **PINK** through an envelope-controlled amplifier for percussion, or into the filter for texture.
+- **Delay.** Insert between an amplifier and the output. **Time** spans 10–2,000 ms, **Feedback** sets the strength of repeats, and **Mix** blends the dry signal with the echo.
+
+Both MIDI modules output **PITCH**, **GATE**, and **VELOCITY**. In the starter patch, replace the sequencer's pitch and gate connections with the corresponding MIDI outputs. Set the oscillator's **Frequency** to 440 Hz for concert pitch. **VELOCITY** can drive the filter's **CUTOFF** input for accents. Each module plays the newest held note, so separate parts can drive separate synth voices.
+
 ## Capture and verification
 
 ```sh
@@ -80,7 +90,7 @@ swift -module-cache-path /tmp/synth-swift-cache scripts/render-capture.swift /tm
 
 The implementation uses 24-cell-high panels, fixed control footprints, reusable viewport-sized cable storage, and 21-particle cables that sleep after settling. Dials have shaded graphite faces and an inset pointer that takes the module accent on focus. Fine Braille curves meet color-matched plugs through short downward leads. Sequencer gates use `u16` bitsets; interaction flags use one byte. Module and cable IDs are monotonic and never reused during the session, including across undo. Audio parameters use atomic `f32` bit representations; graph replacement and retirement use bounded SPSC queues, with graph construction and reclamation on the UI thread.
 
-Current limits are 64 modules and 128 cables, a monophonic signal graph, and no feedback cycles. MIDI, polyphony, cable collision handling, and an effective-modulation readout are future work.
+Current limits are 64 modules and 128 cables, monophonic note sources, and no feedback cycles in the graph. Polyphonic note allocation, cable collision handling, and an effective-modulation readout are future work.
 
 ## Design reference
 
@@ -201,7 +211,7 @@ enum ControlKind {
     Knob(ParamId),
     Slider(ParamId),
     Switch(ParamId),
-    Button(ButtonId),
+    Button(ButtonKind),
     Port(PortId),
     Meter(MeterId),
 }

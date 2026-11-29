@@ -1,5 +1,11 @@
 //! Fixed rack-space primitives. Components know props, never the dispatch store.
-use crate::{action::ControlEvent, model::*, monitor::Display, state::Camera};
+use crate::{
+    action::ControlEvent,
+    midi::{MidiClip, MidiSource},
+    model::*,
+    monitor::Display,
+    state::Camera,
+};
 use crossterm::event::{KeyCode, KeyModifiers, MouseEventKind};
 use ratatui::{
     layout::Rect,
@@ -363,6 +369,7 @@ pub struct ButtonProps<'a> {
     pub view: View,
     pub origin: Point,
     pub active: bool,
+    pub focused: bool,
     pub label: &'a str,
     pub accent: Color,
 }
@@ -415,8 +422,12 @@ impl Component<ControlEvent> for Button {
                 Color::Rgb(30, 35, 39)
             },
         );
-        p.view
-            .text(f, Point::new(p.origin.x, p.origin.y + 2.), p.label, MUTED);
+        p.view.text(
+            f,
+            Point::new(p.origin.x, p.origin.y + 2.),
+            p.label,
+            if p.focused { p.accent } else { MUTED },
+        );
     }
 }
 pub struct Jack;
@@ -573,6 +584,7 @@ pub struct PanelProps<'a> {
     pub playing: bool,
     pub step: usize,
     pub step_cursor: u8,
+    pub transport_us: u64,
     pub monitor: &'a Display,
     pub scope: Option<&'a crate::monitor::ScopeDisplay>,
     pub foreground_knobs: &'a mut Vec<KnobProps<'static>>,
@@ -696,25 +708,31 @@ pub fn render_panel(f: &mut Frame, area: Rect, p: PanelProps<'_>, spec: &ModuleS
                     OutputPort.render(f, area, props);
                 }
             }
-            ControlKind::Button => Button.render(
-                f,
-                area,
-                ButtonProps {
-                    view,
-                    origin: o,
-                    active: if p.module.kind == ModuleKind::Output {
-                        p.muted
-                    } else {
-                        p.playing
+            ControlKind::Button(button) => {
+                let (label, active) = match button {
+                    ButtonKind::Run => ("RUN", p.playing),
+                    ButtonKind::Mute => ("MUTE", p.muted),
+                    ButtonKind::LoadMidi => ("LOAD", false),
+                    ButtonKind::MidiPart => ("PART", false),
+                    ButtonKind::MidiDevice => ("DEVICE", p.module.midi.is_some()),
+                    ButtonKind::Toggle(id) => (
+                        spec.parameters[id.0 as usize].name,
+                        p.module.values[id.0 as usize] >= 0.5,
+                    ),
+                };
+                Button.render(
+                    f,
+                    area,
+                    ButtonProps {
+                        view,
+                        origin: o,
+                        active,
+                        focused: interaction.active(),
+                        label,
+                        accent,
                     },
-                    label: if p.module.kind == ModuleKind::Output {
-                        "MUTE"
-                    } else {
-                        "RUN"
-                    },
-                    accent,
-                },
-            ),
+                );
+            }
             ControlKind::Meter => Meter.render(
                 f,
                 area,
@@ -796,7 +814,123 @@ pub fn render_panel(f: &mut Frame, area: Rect, p: PanelProps<'_>, spec: &ModuleS
                 );
             }
         }
+        ModuleKind::MidiFile => {
+            if let Some(MidiSource::File(clip)) = &p.module.midi {
+                let looping = p.module.values[0] >= 0.5;
+                midi_roll(
+                    f,
+                    view,
+                    origin,
+                    clip,
+                    p.playing.then_some(p.transport_us),
+                    looping,
+                    accent,
+                );
+            } else {
+                view.fill(
+                    f,
+                    Point::new(origin.x + 2., origin.y + 5.),
+                    36,
+                    8,
+                    BACKGROUND,
+                );
+                view.text(
+                    f,
+                    Point::new(origin.x + 4., origin.y + 8.),
+                    "Load a MIDI file",
+                    MUTED,
+                );
+            }
+        }
+        ModuleKind::MidiIn => {
+            let device = match &p.module.midi {
+                Some(MidiSource::Device(device)) => device.name.as_str(),
+                _ => "Choose a MIDI input",
+            };
+            view.text(
+                f,
+                Point::new(origin.x + 2., origin.y + 13.),
+                &device.chars().take(30).collect::<String>(),
+                MUTED,
+            );
+        }
         _ => {}
+    }
+}
+
+fn midi_roll(
+    f: &mut Frame,
+    view: View,
+    origin: Point,
+    clip: &MidiClip,
+    playhead: Option<u64>,
+    looping: bool,
+    accent: Color,
+) {
+    const COLS: usize = 36;
+    const ROWS: usize = 8;
+    let part = clip.part();
+    let duration = clip.song.duration;
+    let title: String = clip.song.name.chars().take(COLS).collect();
+    let label: String = part.label().chars().take(COLS).collect();
+    view.text(f, Point::new(origin.x + 2., origin.y + 3.), &title, TEXT);
+    view.text(f, Point::new(origin.x + 2., origin.y + 4.), &label, MUTED);
+    let top = Point::new(origin.x + 2., origin.y + 5.);
+    view.fill(f, top, COLS as i32, ROWS as i32, BACKGROUND);
+
+    let keys: [Option<u8>; COLS] = std::array::from_fn(|column| {
+        let start = column as u64 * duration / COLS as u64;
+        let end = (column + 1) as u64 * duration / COLS as u64;
+        let events = &part.events;
+        let index = events.partition_point(|event| event.at <= start);
+        index
+            .checked_sub(1)
+            .and_then(|i| events[i].note)
+            .or_else(|| {
+                events
+                    .get(index)
+                    .filter(|event| event.at < end)
+                    .and_then(|event| event.note)
+            })
+            .map(|note| note.key)
+    });
+    let lowest = keys.iter().flatten().copied().min().unwrap_or(0);
+    let pitch_range = keys
+        .iter()
+        .flatten()
+        .copied()
+        .max()
+        .unwrap_or(lowest)
+        .saturating_sub(lowest);
+    let rows = (ROWS - 1) as u8;
+    let span = pitch_range.max(rows);
+    let padding = (span - pitch_range) / 2;
+    let cursor = playhead.map(|elapsed| {
+        let position = if looping {
+            elapsed % duration
+        } else {
+            elapsed.min(duration - 1)
+        };
+        (position * COLS as u64 / duration) as usize
+    });
+    for (column, key) in keys.into_iter().enumerate() {
+        let x = top.x + column as f32;
+        let current = cursor == Some(column);
+        if current {
+            for row in 0..ROWS {
+                view.put(f, Point::new(x, top.y + row as f32), '│', dim(accent, 0.62));
+            }
+        }
+        if let Some(key) = key {
+            let pitch = usize::from(key - lowest + padding);
+            let row = ROWS - 1 - pitch * (ROWS - 1) / usize::from(span);
+            view.put(
+                f,
+                Point::new(x, top.y + row as f32),
+                if current { '█' } else { '━' },
+                accent,
+            );
+        }
     }
 }
 
@@ -848,6 +982,11 @@ pub fn module_panel(f: &mut Frame, area: Rect, p: PanelProps<'_>) {
         ModuleKind::Sequencer => ModulePanel::<Sequencer>::default().render(f, area, p),
         ModuleKind::Oscillograph => ModulePanel::<Oscillograph>::default().render(f, area, p),
         ModuleKind::Output => ModulePanel::<Output>::default().render(f, area, p),
+        ModuleKind::MidiFile => ModulePanel::<MidiFile>::default().render(f, area, p),
+        ModuleKind::Delay => ModulePanel::<Delay>::default().render(f, area, p),
+        ModuleKind::Clock => ModulePanel::<Clock>::default().render(f, area, p),
+        ModuleKind::Noise => ModulePanel::<Noise>::default().render(f, area, p),
+        ModuleKind::MidiIn => ModulePanel::<MidiIn>::default().render(f, area, p),
     }
 }
 

@@ -12,6 +12,30 @@ use crossterm::event::{
 };
 use ratatui::{backend::TestBackend, layout::Rect, Terminal};
 
+pub(crate) fn midi_fixture() -> crate::midi::MidiClip {
+    let mut bytes = b"MThd\0\0\0\x06\0\x01\0\x03\x01\xe0".to_vec();
+    let tracks: [&[u8]; 3] = [
+        &[
+            0, 0xff, 0x51, 3, 0x07, 0xa1, 0x20, 0x83, 0x60, 0xff, 0x51, 3, 0x0f, 0x42, 0x40, 0x83,
+            0x60, 0xff, 0x2f, 0,
+        ],
+        &[
+            0, 0xff, 3, 4, b'L', b'e', b'a', b'd', 0, 0x90, 69, 100, 0x81, 0x70, 0x80, 69, 0, 0x81,
+            0x70, 0x90, 81, 64, 0x81, 0x70, 0x90, 81, 0, 0x81, 0x70, 0xff, 0x2f, 0,
+        ],
+        &[
+            0, 0xff, 3, 4, b'B', b'a', b's', b's', 0, 0x92, 57, 80, 0x87, 0x40, 0x82, 57, 0, 0,
+            0xff, 0x2f, 0,
+        ],
+    ];
+    for track in tracks {
+        bytes.extend(b"MTrk");
+        bytes.extend((track.len() as u32).to_be_bytes());
+        bytes.extend(track);
+    }
+    crate::midi::MidiClip::parse("two parts.mid", &bytes).unwrap()
+}
+
 struct CountingAllocator;
 thread_local! { static HEAP: std::cell::Cell<Option<(usize,usize)>> = const { std::cell::Cell::new(None) }; }
 unsafe impl std::alloc::GlobalAlloc for CountingAllocator {
@@ -82,6 +106,117 @@ fn catalog_geometry_and_demo_are_valid() {
             );
         }
     }
+}
+
+#[test]
+fn midi_import_keeps_tempo_map_and_persists_parts_with_the_patch() {
+    use crate::midi::{MidiSource, Note};
+
+    let clip = midi_fixture();
+    assert_eq!(clip.song.duration, 1_500_000);
+    assert_eq!(clip.song.parts.len(), 2);
+    assert_eq!(clip.part().label(), "Track 2  Ch 1  Lead");
+    assert_eq!(clip.song.parts[1].label(), "Track 3  Ch 3  Bass");
+    let events = &clip.part().events;
+    assert_eq!(
+        events.iter().map(|event| event.at).collect::<Vec<_>>(),
+        [0, 250_000, 500_000, 1_000_000]
+    );
+    assert_eq!(
+        events[2].note,
+        Some(Note {
+            key: 81,
+            velocity: 64
+        })
+    );
+    assert!(crate::midi::MidiClip::parse("broken.mid", b"invalid data").is_err());
+
+    let mut s = AppState::default();
+    reducer(&mut s, Action::Add(ModuleKind::MidiFile, 0, 2));
+    let id = s.selected.unwrap();
+    reducer(
+        &mut s,
+        Action::Module(id, ModuleEvent::MidiSource(Some(MidiSource::File(clip)))),
+    );
+    let original = s.patch.clone();
+    let json = serde_json::to_string(&original).unwrap();
+    let loaded: Patch = serde_json::from_str(&json).unwrap();
+    loaded.validate().unwrap();
+    assert_eq!(loaded, original);
+    reducer(&mut s, Action::Undo);
+    assert!(s.patch.module(id).unwrap().midi.is_none());
+    reducer(&mut s, Action::Redo);
+    assert_eq!(s.patch, original);
+    reducer(&mut s, Action::Duplicate);
+    assert_eq!(
+        s.selected_module().unwrap().midi,
+        s.patch.module(id).unwrap().midi
+    );
+}
+
+#[test]
+fn midi_panels_expose_import_part_loop_and_device_controls() {
+    use crate::midi::{MidiDevice, MidiSource};
+
+    let mut s = AppState::default();
+    reducer(&mut s, Action::Add(ModuleKind::MidiFile, 0, 2));
+    let id = s.selected.unwrap();
+    let mut ui = Ui::default();
+    key(&mut ui, &mut s, KeyCode::Enter);
+    key(&mut ui, &mut s, KeyCode::Enter);
+    assert_eq!(s.overlay, Overlay::MidiFile);
+    let area = Rect::new(0, 0, 140, 62);
+    for action in ui.event(&Event::Paste("/tmp/two parts.mid".into()), area, &s) {
+        reducer(&mut s, action);
+    }
+    let enter = Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert_eq!(
+        ui.event(&enter, area, &s),
+        vec![Action::ImportMidi(id, "/tmp/two parts.mid".into())]
+    );
+    reducer(
+        &mut s,
+        Action::Module(
+            id,
+            ModuleEvent::MidiSource(Some(MidiSource::File(midi_fixture()))),
+        ),
+    );
+    reducer(&mut s, Action::FocusControl(Some(1)));
+    key(&mut ui, &mut s, KeyCode::Enter);
+    assert_eq!(s.overlay, Overlay::MidiPart);
+    key(&mut ui, &mut s, KeyCode::Down);
+    key(&mut ui, &mut s, KeyCode::Enter);
+    let Some(MidiSource::File(clip)) = &s.selected_module().unwrap().midi else {
+        panic!("missing clip")
+    };
+    assert_eq!(clip.part, 1);
+    reducer(&mut s, Action::FocusControl(Some(2)));
+    key(&mut ui, &mut s, KeyCode::Enter);
+    assert_eq!(s.selected_module().unwrap().values[0], 0.);
+
+    reducer(&mut s, Action::Add(ModuleKind::MidiIn, 42, 2));
+    key(&mut ui, &mut s, KeyCode::Enter);
+    assert_eq!(ui.event(&enter, area, &s), vec![Action::DiscoverMidi]);
+    let devices: Vec<_> = (0..15)
+        .map(|i| MidiDevice {
+            id: i.to_string(),
+            name: format!("Keyboard {i}"),
+        })
+        .collect();
+    reducer(&mut s, Action::MidiDevices(devices.clone()));
+    reducer(&mut s, Action::OverlayIndex(15));
+    let panel = crate::ui::modal_rect(area, Overlay::MidiDevice);
+    mouse(
+        &mut ui,
+        &mut s,
+        MouseEventKind::Down(MouseButton::Left),
+        panel.x + 3,
+        panel.y + 12,
+    );
+    assert_eq!(
+        s.selected_module().unwrap().midi,
+        Some(MidiSource::Device(devices[14].clone()))
+    );
 }
 #[test]
 fn incompatible_connections_and_cycles_leave_patch_unchanged() {

@@ -1,14 +1,22 @@
 //! Block DSP and a bounded, allocation-free handoff to the audio callback.
-use crate::{model::*, state::AppState};
+use crate::{
+    dsp::{smooth_params, smoothing, Processor},
+    midi::{LiveInputs, MidiSource},
+    model::*,
+    monitor::{Capture, MonitorFeed},
+    state::AppState,
+};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use rtrb::{Consumer, Producer, PushError, RingBuffer};
-use std::sync::{
-    atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, AtomicUsize, Ordering},
-    Arc,
+use std::{
+    sync::{
+        atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, AtomicUsize, Ordering},
+        Arc,
+    },
+    time::{Duration, Instant},
 };
 
 pub const BLOCK: usize = 64;
-use crate::monitor::{Capture, MonitorFeed};
 const PORTS: usize = 4;
 type Signals = [[f32; BLOCK]; PORTS];
 
@@ -20,6 +28,7 @@ pub struct Shared {
     pub muted: AtomicBool,
     pub peak: AtomicU32,
     pub step: AtomicUsize,
+    pub transport_us: AtomicU64,
     pub monitor: MonitorFeed,
     pub failed: AtomicBool,
 }
@@ -33,6 +42,7 @@ impl Default for Shared {
             muted: AtomicBool::new(false),
             peak: AtomicU32::new(0),
             step: AtomicUsize::new(0),
+            transport_us: AtomicU64::new(0),
             monitor: MonitorFeed::default(),
             failed: AtomicBool::new(false),
         }
@@ -61,10 +71,12 @@ impl Shared {
 
 pub struct ProcessBlock<'a> {
     pub inputs: &'a Signals,
+    pub connected: &'a [bool; PORTS],
     pub outputs: &'a mut Signals,
     pub sample_rate: f32,
     pub playing: bool,
     pub step: &'a mut usize,
+    pub transport_frame: u64,
 }
 pub trait AudioProcessor: Send {
     fn set_parameter(&mut self, id: ParamId, normalized: f32);
@@ -83,6 +95,7 @@ pub struct Node {
     enabled: bool,
     edges: Vec<Edge>,
     scope: Option<(Capture, Arc<MonitorFeed>)>,
+    processor: Option<Processor>,
     target: [f32; MAX_PARAMS],
     current: [f32; MAX_PARAMS],
     phase: f32,
@@ -92,7 +105,7 @@ pub struct Node {
     gate: bool,
     release_step: f32,
     gates: u16,
-    step: usize,
+    connected: [bool; PORTS],
 }
 fn poly_blep(t: f32, dt: f32) -> f32 {
     if t < dt {
@@ -130,18 +143,22 @@ impl AudioProcessor for Node {
             }
             return;
         }
-        let sr = b.sample_rate;
-        let smooth = 1. - (-1. / (0.012 * sr)).exp();
         let count = self.kind.spec().parameters.len();
+        let target = &self.target[..count];
+        let current = &mut self.current[..count];
+        if let Some(processor) = &mut self.processor {
+            processor.process(b, target, current, self.gates);
+            return;
+        }
+        let sr = b.sample_rate;
+        let smooth = smoothing(sr);
         let waveform = self.target[2].round() as usize;
         let attack = 1. / (self.target[0].max(0.002) * sr);
         let sustain = self.target[2] * 0.01;
         let decay = (1. - sustain) / (self.target[1].max(0.005) * sr);
         for i in 0..BLOCK {
-            for p in 0..count {
-                self.current[p] += (self.target[p] - self.current[p]) * smooth;
-            }
-            let p = &self.current;
+            smooth_params(current, target, smooth);
+            let p = &*current;
             let a = b.inputs[0][i];
             let cv = b.inputs[1][i];
             match self.kind {
@@ -213,26 +230,13 @@ impl AudioProcessor for Node {
                     }
                     b.outputs[1][i] = self.envelope;
                 }
-                ModuleKind::Sequencer => {
-                    if b.playing {
-                        self.phase += self.target[0] / 60. * 4. / sr;
-                        if self.phase >= 1. {
-                            self.phase -= 1.;
-                            self.step = (self.step + 1) % 16;
-                        }
-                    }
-                    *b.step = self.step;
-                    b.outputs[0][i] = self.target[2 + self.step].round() / 12.;
-                    b.outputs[1][i] = if b.playing
-                        && self.phase < self.target[1] * 0.01
-                        && (self.gates & (1 << self.step)) != 0
-                    {
-                        1.
-                    } else {
-                        0.
-                    };
-                }
-                ModuleKind::Oscillograph => unreachable!(),
+                ModuleKind::Oscillograph
+                | ModuleKind::Sequencer
+                | ModuleKind::Delay
+                | ModuleKind::Clock
+                | ModuleKind::Noise
+                | ModuleKind::MidiFile
+                | ModuleKind::MidiIn => unreachable!(),
                 ModuleKind::Output => b.outputs[0][i] = a * p[0] * 0.01,
             }
         }
@@ -244,6 +248,7 @@ pub struct Engine {
     signals: Vec<Signals>,
     sample_rate: f32,
     pub step: usize,
+    transport_frame: u64,
     gain: f32,
 }
 impl Engine {
@@ -251,6 +256,9 @@ impl Engine {
         patch.validate()?;
         if !sample_rate.is_finite() || sample_rate < 8000. {
             return Err("Invalid sample rate".into());
+        }
+        if sample_rate > 768_000. && patch.modules.iter().any(|m| m.kind == ModuleKind::Delay) {
+            return Err("Delay supports sample rates up to 768 kHz".into());
         }
         let order = patch.order()?;
         let nodes = order
@@ -261,22 +269,26 @@ impl Engine {
                 for (i, v) in m.values.iter().enumerate() {
                     values[i] = m.kind.spec().parameters[i].scale.physical(*v);
                 }
+                let edges: Vec<_> = patch
+                    .cables
+                    .iter()
+                    .filter(|c| c.to.module == *id)
+                    .map(|c| Edge {
+                        node: order.iter().position(|id| *id == c.from.module).unwrap(),
+                        output: c.from.port.0 as usize,
+                        input: c.to.port.0 as usize,
+                    })
+                    .collect();
+                let connected =
+                    std::array::from_fn(|port| edges.iter().any(|edge| edge.input == port));
                 Node {
                     id: *id,
                     slot: m.slot as usize,
                     kind: m.kind,
                     enabled: true,
                     scope: None,
-                    edges: patch
-                        .cables
-                        .iter()
-                        .filter(|c| c.to.module == *id)
-                        .map(|c| Edge {
-                            node: order.iter().position(|id| *id == c.from.module).unwrap(),
-                            output: c.from.port.0 as usize,
-                            input: c.to.port.0 as usize,
-                        })
-                        .collect(),
+                    processor: Processor::new(m, sample_rate),
+                    edges,
                     target: values,
                     current: values,
                     phase: 0.,
@@ -286,7 +298,7 @@ impl Engine {
                     gate: false,
                     release_step: 0.,
                     gates: m.gates,
-                    step: 0,
+                    connected,
                 }
             })
             .collect();
@@ -295,6 +307,7 @@ impl Engine {
             signals: vec![[[0.; BLOCK]; PORTS]; order.len()],
             sample_rate,
             step: 0,
+            transport_frame: 0,
             gain: 0.,
         })
     }
@@ -308,6 +321,15 @@ impl Engine {
             }
         }
         ScopeFeeds { topology, feeds }
+    }
+    fn attach_midi(&mut self, patch: &Patch, live: &LiveInputs) {
+        for node in &mut self.nodes {
+            if let Some(Processor::MidiIn(player)) = &mut node.processor {
+                if let Some(MidiSource::Device(device)) = &patch.module(node.id).unwrap().midi {
+                    player.feed = live.feed(device);
+                }
+            }
+        }
     }
     pub fn refresh(&mut self, shared: &Shared) {
         for node in &mut self.nodes {
@@ -324,14 +346,15 @@ impl Engine {
         }
     }
     pub fn process(&mut self, playing: bool, muted: bool) -> [f32; BLOCK] {
+        if !playing {
+            self.transport_frame = 0;
+        }
         let mut mix = [0.; BLOCK];
         for index in 0..self.nodes.len() {
             let mut inputs = [[0.; BLOCK]; PORTS];
             let spec = self.nodes[index].kind.spec();
             for (p, port) in spec.ports.iter().enumerate() {
-                if port.direction == PortDirection::Input
-                    && !self.nodes[index].edges.iter().any(|e| e.input == p)
-                {
+                if port.direction == PortDirection::Input && !self.nodes[index].connected[p] {
                     inputs[p].fill(port.normal);
                 }
             }
@@ -342,12 +365,15 @@ impl Engine {
             }
             self.signals[index] = [[0.; BLOCK]; PORTS];
             if self.nodes[index].enabled {
+                let connected = self.nodes[index].connected;
                 self.nodes[index].process(ProcessBlock {
                     inputs: &inputs,
+                    connected: &connected,
                     outputs: &mut self.signals[index],
                     sample_rate: self.sample_rate,
                     playing,
                     step: &mut self.step,
+                    transport_frame: self.transport_frame,
                 });
             }
             if self.nodes[index].kind == ModuleKind::Output {
@@ -365,13 +391,16 @@ impl Engine {
                 *v = 0.;
             }
         }
+        if playing {
+            self.transport_frame = self.transport_frame.saturating_add(BLOCK as u64);
+        }
         mix
     }
-    fn inherit(&mut self, old: &Self) {
+    fn inherit(&mut self, old: &mut Self) {
         for node in &mut self.nodes {
             if let Some(prev) = old
                 .nodes
-                .iter()
+                .iter_mut()
                 .find(|n| n.id == node.id && n.kind == node.kind)
             {
                 node.phase = prev.phase;
@@ -381,11 +410,14 @@ impl Engine {
                 node.gate = prev.gate;
                 node.release_step = prev.release_step;
                 node.current = prev.current;
-                node.step = prev.step;
+                if let Some((new, old)) = node.processor.as_mut().zip(prev.processor.as_mut()) {
+                    new.inherit(old);
+                }
             }
         }
         self.gain = old.gain;
         self.step = old.step;
+        self.transport_frame = old.transport_frame;
     }
 }
 
@@ -409,7 +441,7 @@ impl Renderer {
             }
             if self.pending_retired.is_none() {
                 if let Ok(mut next) = self.incoming.pop() {
-                    next.inherit(&self.engine);
+                    next.inherit(&mut self.engine);
                     self.pending_retired = Some(std::mem::replace(&mut self.engine, next));
                 }
             }
@@ -428,6 +460,11 @@ impl Renderer {
                 Ordering::Relaxed,
             );
             self.shared.step.store(self.engine.step, Ordering::Relaxed);
+            let elapsed = self.engine.transport_frame as f64 * 1_000_000.
+                / f64::from(self.engine.sample_rate);
+            self.shared
+                .transport_us
+                .store(elapsed as u64, Ordering::Relaxed);
             self.cursor = 0;
         }
         let value = self.block[self.cursor];
@@ -456,6 +493,8 @@ pub struct Audio {
     _stream: cpal::Stream,
     producer: Producer<Box<Engine>>,
     retired: Consumer<Box<Engine>>,
+    live: LiveInputs,
+    midi_polled: Instant,
     sample_rate: f32,
     pub shared: Arc<Shared>,
 }
@@ -472,6 +511,9 @@ impl Audio {
         let (retired_tx, retired) = RingBuffer::new(2);
         let mut engine = Box::new(Engine::compile(&s.patch, rate)?);
         let scopes = engine.attach_scopes(s.topology);
+        let mut live = LiveInputs::default();
+        live.configure(&s.patch);
+        engine.attach_midi(&s.patch, &live);
         let renderer = Renderer {
             engine,
             incoming,
@@ -501,6 +543,8 @@ impl Audio {
             scopes,
             producer,
             retired,
+            live,
+            midi_polled: Instant::now(),
             sample_rate: rate,
             shared,
         })
@@ -513,10 +557,18 @@ impl Audio {
                 return Ok(false);
             }
             let mut engine = Box::new(Engine::compile(&s.patch, self.sample_rate)?);
+            self.live.configure(&s.patch);
+            engine.attach_midi(&s.patch, &self.live);
             self.scopes = engine.attach_scopes(s.topology);
             return Ok(self.producer.push(engine).is_ok());
         }
         Ok(true)
+    }
+    pub fn poll_midi(&mut self) {
+        if self.midi_polled.elapsed() >= Duration::from_secs(1) {
+            self.live.poll();
+            self.midi_polled = Instant::now();
+        }
     }
 }
 fn build<T>(
@@ -588,8 +640,132 @@ mod realtime_tests {
     use super::*;
 
     #[test]
+    fn midi_players_share_transport_and_loop_full_file_duration() {
+        let lead = crate::tests::midi_fixture();
+        let mut bass = lead.clone();
+        bass.part = 1;
+        let mut modules = vec![
+            Module::new(ModuleId(1), 0, ModuleKind::MidiFile, 0, 0),
+            Module::new(ModuleId(2), 1, ModuleKind::MidiFile, 42, 0),
+        ];
+        modules[0].midi = Some(MidiSource::File(lead));
+        modules[1].midi = Some(MidiSource::File(bass));
+        modules[1].values[0] = 0.;
+        let mut patch = Patch {
+            version: 1,
+            modules,
+            cables: vec![],
+        };
+        let mut engine = Engine::compile(&patch, 48000.).unwrap();
+        let examples = [
+            (0, [0., 1., 100. / 127.], 1.),
+            (15_000, [0., 0., 100. / 127.], 1.),
+            (25_000, [1., 1., 64. / 127.], 1.),
+            (55_000, [1., 0., 64. / 127.], 1.),
+            (73_000, [0., 1., 100. / 127.], 0.),
+        ];
+        for (frame, expected_lead, expected_bass_gate) in examples {
+            while engine.transport_frame <= frame as u64 {
+                engine.process(true, false);
+            }
+            assert_eq!(
+                [0, 1, 2].map(|port| engine.signals[0][port][frame % BLOCK]),
+                expected_lead
+            );
+            assert_eq!(engine.signals[1][1][frame % BLOCK], expected_bass_gate);
+        }
+        engine.process(false, false);
+        assert!(engine.signals.iter().all(|ports| ports[1] == [0.; BLOCK]));
+        engine.process(true, false);
+        assert_eq!(engine.signals[0][1][0], 1.);
+        assert_eq!(engine.signals[1][1][0], 1.);
+
+        let Some(MidiSource::File(clip)) = &mut patch.modules[0].midi else {
+            unreachable!();
+        };
+        clip.part = 1;
+        let mut replacement = Engine::compile(&patch, 48000.).unwrap();
+        replacement.inherit(&mut engine);
+        replacement.process(true, false);
+        assert_eq!(replacement.signals[0][0][0], -1.);
+        assert_eq!(&replacement.signals[0][1][..2], &[0., 1.]);
+    }
+
+    #[test]
+    fn a_clock_division_advances_the_existing_sequencer() {
+        let mut patch = Patch {
+            version: 1,
+            modules: vec![
+                Module::new(ModuleId(1), 0, ModuleKind::Clock, 0, 0),
+                Module::new(ModuleId(2), 1, ModuleKind::Sequencer, 32, 0),
+            ],
+            cables: vec![],
+        };
+        patch
+            .connect(
+                Endpoint {
+                    module: ModuleId(1),
+                    port: PortId(2),
+                },
+                Endpoint {
+                    module: ModuleId(2),
+                    port: PortId(2),
+                },
+                1,
+            )
+            .unwrap();
+        let mut engine = Engine::compile(&patch, 48000.).unwrap();
+        let mut starts = [Vec::new(), Vec::new(), Vec::new()];
+        let mut previous = [false; 3];
+        for start in (0..25_000).step_by(BLOCK) {
+            engine.process(true, false);
+            for i in 0..BLOCK {
+                for port in 0..3 {
+                    let high = engine.signals[0][port][i] > 0.5;
+                    if high && !previous[port] {
+                        starts[port].push(start + i);
+                    }
+                    previous[port] = high;
+                }
+            }
+        }
+        for (pulses, interval) in starts.iter().zip([24_000, 12_000, 6_000]) {
+            assert_eq!(pulses.len(), 24_000 / interval + 1);
+            for (n, &pulse) in pulses.iter().enumerate() {
+                assert!(pulse.abs_diff(n * interval) <= 1);
+            }
+        }
+        assert_eq!(engine.step, 4);
+        engine.process(false, false);
+        assert_eq!(engine.step, 0);
+        assert_eq!(engine.signals[0], [[0.; BLOCK]; PORTS]);
+    }
+
+    #[test]
     fn callback_does_not_allocate_or_free_even_when_retirement_queue_is_full() {
-        let s = AppState::default();
+        let mut s = AppState::default();
+        for (i, kind) in [
+            ModuleKind::Delay,
+            ModuleKind::Clock,
+            ModuleKind::Noise,
+            ModuleKind::MidiFile,
+            ModuleKind::MidiIn,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut m = Module::new(
+                ModuleId(8 + i as u64),
+                (7 + i) as u8,
+                kind,
+                i as i32 * 44,
+                2,
+            );
+            if kind == ModuleKind::MidiFile {
+                m.midi = Some(MidiSource::File(crate::tests::midi_fixture()));
+            }
+            s.patch.modules.push(m);
+        }
         let shared = Arc::new(Shared::default());
         shared.sync(&s);
         let (mut producer, incoming) = RingBuffer::new(2);
