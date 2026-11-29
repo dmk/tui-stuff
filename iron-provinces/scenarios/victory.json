@@ -1,0 +1,111 @@
+[
+  "SkipIntro",
+  {
+    "Game": {
+      "Move": {
+        "unit": 0,
+        "to": {
+          "x": 5,
+          "y": 3
+        }
+      }
+    }
+  },
+  {
+    "Game": {
+      "Attack": {
+        "unit": 0,
+        "target": 2
+      }
+    }
+  },
+  {
+    "Game": {
+      "Move": {
+        "unit": 1,
+        "to": {
+          "x": 2,
+          "y": 3
+        }
+      }
+    }
+  },
+  {
+    "Game": {
+      "Wait": 1
+    }
+  },
+  {
+    "Game": {
+      "Move": {
+        "unit": 0,
+        "to": {
+          "x": 7,
+          "y": 3
+        }
+      }
+    }
+  },
+  {
+    "Game": {
+      "Attack": {
+        "unit": 0,
+        "target": 3
+      }
+    }
+  },
+  {
+    "Game": {
+      "Move": {
+        "unit": 1,
+        "to": {
+          "x": 2,
+          "y": 2
+        }
+      }
+    }
+  },
+  {
+    "Game": {
+      "Attack": {
+        "unit": 1,
+        "target": 2
+      }
+    }
+  },
+  {
+    "Game": {
+      "Move": {
+        "unit": 1,
+        "to": {
+          "x": 3,
+          "y": 3
+        }
+      }
+    }
+  },
+  {
+    "Game": {
+      "Attack": {
+        "unit": 1,
+        "target": 3
+      }
+    }
+  },
+  {
+    "Game": {
+      "Attack": {
+        "unit": 1,
+        "target": 2
+      }
+    }
+  },
+  {
+    "Game": {
+      "Attack": {
+        "unit": 1,
+        "target": 3
+      }
+    }
+  }
+]

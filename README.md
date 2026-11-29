@@ -36,6 +36,11 @@ Play JSON decks in the terminal with relative layouts, Artbox text and sprites, 
 
 ## WIP / trying stuff out
 
+### [iron-provinces](./iron-provinces)
+One turn-based battle with soldier formations, contextual controls, and a skippable interactive intro.
+
+<img src="./assets/screens/iron-provinces.png" width="600" alt="Iron Provinces battlefield with blue and red soldier formations">
+
 ### [minesweeper](./minesweeper)
 Safe first reveals, animated empty areas, and custom boards up to 120×120.
 
