@@ -30,9 +30,16 @@ A small sprite studio: a sixteen-color palette, transparent layers, drawing tool
 <img src="./assets/screens/pixel-painter.png" width="600" alt="Pixel Painter terminal sprite studio">
 
 ### [slides](./slides)
-Play JSON decks in the terminal with relative layouts, Artbox text and sprites, and Kitty graphics.
+Build and present JSON slide decks in the terminal with relative layouts, Artbox text and sprites, and Kitty graphics.
 
-<img src="./assets/screens/slides-docker/01-intro.png" width="600" alt="Slides showing a Docker intro with a blue ASCII container illustration">
+<img src="./assets/screens/slides-presentation.png" width="820" alt="Room to Think title slide with oversized lettering across two lines and a violet orbit graphic">
+
+<img src="./assets/screens/slides-builder.png" width="820" alt="Slides builder editing a Docker slide with syntax-highlighted code and resize handles">
+
+### [modular-synth](./modular-synth)
+A terminal modular synthesizer with patch cables, a step sequencer, and MIDI input.
+
+<img src="./assets/screens/modular-synth.png" width="820" alt="Modular synth rack playing a MIDI bass line, with an active oscillograph waveform, output spectrum, and colored patch cables">
 
 ## WIP / trying stuff out
 
