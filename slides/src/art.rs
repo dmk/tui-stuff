@@ -1,6 +1,6 @@
 use crate::{
     code,
-    deck::{Accent, Element, TextStyle},
+    deck::{Accent, Element, HorizontalAlignment, TextFormat, TextStyle, VerticalAlignment},
     player::Player,
 };
 use artbox::{
@@ -11,10 +11,10 @@ use clap::ValueEnum;
 use crossterm::{cursor::MoveTo, queue, terminal};
 use image::DynamicImage;
 use ratatui::{
-    layout::{Margin, Rect},
-    style::{Color, Style},
+    layout::{Alignment as TextAlignment, Margin, Rect},
+    style::{Color, Modifier, Style},
     text::{Line, Text},
-    widgets::{Block, Paragraph, Wrap},
+    widgets::{Block, Clear, Paragraph, Wrap},
     Frame,
 };
 use std::{
@@ -55,8 +55,8 @@ pub struct Art {
     plain: Renderer,
     text_buffer: String,
     native: bool,
-    slide: Option<(usize, Rect, CellSize)>,
-    images: BTreeMap<usize, Graphic>,
+    slide: Option<((usize, u64), Rect, CellSize)>,
+    images: BTreeMap<usize, CachedGraphic>,
     code: BTreeMap<usize, Text<'static>>,
     placements: Vec<(usize, Rect)>,
 }
@@ -90,9 +90,10 @@ impl Art {
         player: &Player,
         cell: CellSize,
     ) -> u16 {
-        let key = (player.current, stage, cell);
+        let slide = (player.current, player.revision);
+        let key = (slide, stage, cell);
         if self.slide != Some(key) {
-            if self.slide.map(|(index, _, _)| index) != Some(player.current) {
+            if self.slide.map(|(previous, _, _)| previous) != Some(slide) {
                 self.code.clear();
             }
             self.slide = Some(key);
@@ -100,6 +101,20 @@ impl Art {
         }
         let deck = &player.deck;
         let elements = &deck.slides[player.current].elements;
+        let covers: Vec<Rect> = if self.native {
+            elements
+                .iter()
+                .filter_map(|element| match element {
+                    Element::Text { bounds, format, .. } if format.background.is_some() => {
+                        Some(bounds.area(stage))
+                    }
+                    Element::Code { bounds, .. } => Some(bounds.area(stage)),
+                    _ => None,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         for (index, element) in elements.iter().enumerate() {
             if let Element::Image { bounds, src } = element {
                 if self.native && player.overlay.is_some() {
@@ -110,11 +125,37 @@ impl Art {
                     bounds.area(stage),
                     f64::from(image.width()) / f64::from(image.height()) / cell.aspect(),
                 );
-                let graphic = self
+                let size = (area.width, area.height);
+                let masks: Vec<Rect> = covers
+                    .iter()
+                    .filter_map(|cover| {
+                        let overlap = cover.intersection(area);
+                        (!overlap.is_empty()).then(|| {
+                            Rect::new(
+                                overlap.x - area.x,
+                                overlap.y - area.y,
+                                overlap.width,
+                                overlap.height,
+                            )
+                        })
+                    })
+                    .collect();
+                if self
                     .images
-                    .entry(index)
-                    .or_insert_with(|| Graphic::new(image, area, cell, self.native));
-                match graphic {
+                    .get(&index)
+                    .is_none_or(|cached| cached.size != size || cached.masks != masks)
+                {
+                    let graphic = Graphic::new(image, area, cell, self.native, &masks);
+                    self.images.insert(
+                        index,
+                        CachedGraphic {
+                            size,
+                            masks,
+                            graphic,
+                        },
+                    );
+                }
+                match &self.images[&index].graphic {
                     Graphic::Kitty(_) => self.placements.push((index, area)),
                     Graphic::Ascii(grid) => paint_grid(frame, area, grid, INK),
                 }
@@ -128,14 +169,15 @@ impl Art {
                     bounds,
                     text,
                     style,
+                    format,
                 } => {
                     max_scroll = max_scroll.max(self.render_text(
                         frame,
                         bounds.area(stage),
                         text,
                         *style,
-                        deck.accent,
-                        player.scroll,
+                        format,
+                        player,
                     ));
                 }
                 Element::Code {
@@ -172,14 +214,41 @@ impl Art {
         area: Rect,
         text: &str,
         kind: TextStyle,
-        accent: Accent,
-        scroll: u16,
+        format: &TextFormat,
+        player: &Player,
     ) -> u16 {
-        let style = match kind {
+        let mut style = match kind {
             TextStyle::Display | TextStyle::Heading => Style::new().fg(INK).bold(),
-            TextStyle::Accent => Style::new().fg(accent.terminal()),
+            TextStyle::Accent => Style::new().fg(player.deck.accent.terminal()),
             TextStyle::Quote => Style::new().fg(INK).italic(),
             TextStyle::Body => Style::new().fg(SOFT),
+        };
+        if let Some(foreground) = format.foreground {
+            style = style.fg(foreground.terminal());
+        }
+        if let Some(background) = format.background {
+            frame.render_widget(Clear, area);
+            frame.render_widget(
+                Block::new().style(Style::new().bg(background.terminal())),
+                area,
+            );
+        }
+        for (modifier, enabled) in [
+            (Modifier::BOLD, format.bold),
+            (Modifier::ITALIC, format.italic),
+            (Modifier::UNDERLINED, format.underline),
+            (Modifier::CROSSED_OUT, format.strikethrough),
+        ] {
+            style = match enabled {
+                Some(true) => style.add_modifier(modifier),
+                Some(false) => style.remove_modifier(modifier),
+                None => style,
+            };
+        }
+        let alignment = match format.horizontal {
+            HorizontalAlignment::Left => TextAlignment::Left,
+            HorizontalAlignment::Center => TextAlignment::Center,
+            HorizontalAlignment::Right => TextAlignment::Right,
         };
         let text = text.trim();
         let fit_display = matches!(kind, TextStyle::Display)
@@ -192,6 +261,7 @@ impl Art {
         } else {
             None
         };
+        let is_display = display.is_some();
         let fitted = display.or_else(|| render(&self.plain, &mut self.text_buffer).ok());
         if let Some(metrics) = fitted {
             let lines = Text::from_iter(
@@ -200,28 +270,61 @@ impl Art {
                     .take(usize::from(metrics.height))
                     .map(|line| Line::from(line.trim_end())),
             );
-            frame.render_widget(Paragraph::new(lines).style(style), area);
-            return 0;
+            let (area, alignment) = if is_display {
+                // Align the FIGlet figure as a unit to keep uneven rows together.
+                let spare = area.width.saturating_sub(metrics.width);
+                let offset = match alignment {
+                    TextAlignment::Left => 0,
+                    TextAlignment::Center => spare / 2,
+                    TextAlignment::Right => spare,
+                };
+                (
+                    Rect::new(area.x + offset, area.y, area.width - offset, area.height),
+                    TextAlignment::Left,
+                )
+            } else {
+                (area, alignment)
+            };
+            return render_wrapped(
+                frame,
+                area,
+                Paragraph::new(lines).style(style).alignment(alignment),
+                player.scroll,
+                0,
+                format.vertical,
+            );
         }
 
         render_wrapped(
             frame,
             area,
-            Paragraph::new(text).style(style).wrap(Wrap { trim: true }),
-            scroll,
+            Paragraph::new(text)
+                .style(style)
+                .alignment(alignment)
+                .wrap(Wrap { trim: true }),
+            player.scroll,
             0,
+            format.vertical,
         )
     }
 }
 
 fn render_code(frame: &mut Frame, area: Rect, text: &Text<'_>, scroll: u16) -> u16 {
+    frame.render_widget(Clear, area);
     frame.render_widget(Block::new().style(Style::new().bg(CODE_BACKGROUND)), area);
     let horizontal_padding = (area.width / 32).max(u16::from(area.width >= 4));
     let content = area.inner(Margin::new(horizontal_padding, 0));
     let paragraph = Paragraph::new(text.clone())
         .style(Style::new().fg(INK))
         .wrap(Wrap { trim: false });
-    render_wrapped(frame, content, paragraph, scroll, area.height.div_ceil(8))
+    render_wrapped(
+        frame,
+        content,
+        paragraph,
+        scroll,
+        area.height.div_ceil(8),
+        VerticalAlignment::Top,
+    )
 }
 
 fn render_wrapped(
@@ -230,11 +333,21 @@ fn render_wrapped(
     paragraph: Paragraph<'_>,
     scroll: u16,
     vertical_padding: u16,
+    vertical: VerticalAlignment,
 ) -> u16 {
     let lines = paragraph.line_count(area.width);
     let spare_rows = usize::from(area.height).saturating_sub(lines.max(1));
     let padding = vertical_padding.min((spare_rows / 2) as u16);
     let area = area.inner(Margin::new(0, padding));
+    let spare = usize::from(area.height)
+        .saturating_sub(lines)
+        .min(usize::from(area.height)) as u16;
+    let offset = match vertical {
+        VerticalAlignment::Top => 0,
+        VerticalAlignment::Center => spare / 2,
+        VerticalAlignment::Bottom => spare,
+    };
+    let area = Rect::new(area.x, area.y + offset, area.width, area.height - offset);
     let max_scroll = lines
         .saturating_sub(usize::from(area.height))
         .min(usize::from(u16::MAX)) as u16;
@@ -258,17 +371,26 @@ fn render_sprite(frame: &mut Frame, area: Rect, variants: &[String], color: Acce
     }
 }
 
+struct CachedGraphic {
+    size: (u16, u16),
+    masks: Vec<Rect>,
+    graphic: Graphic,
+}
+
 enum Graphic {
     Kitty(TerminalImage),
     Ascii(Vec<Vec<StyledChar>>),
 }
 
 impl Graphic {
-    fn new(image: &DynamicImage, area: Rect, cell: CellSize, native: bool) -> Self {
+    fn new(image: &DynamicImage, area: Rect, cell: CellSize, native: bool, masks: &[Rect]) -> Self {
         if native {
             let (width, height) = cell.pixel_bounds(area);
             let thumbnail;
-            let raster = if image.width() > width || image.height() > height {
+            let raster = if !masks.is_empty() {
+                thumbnail = mask_image(image, width, height, area, masks);
+                &thumbnail
+            } else if image.width() > width || image.height() > height {
                 thumbnail = image.resize(width, height, image::imageops::FilterType::Triangle);
                 &thumbnail
             } else {
@@ -294,6 +416,34 @@ impl Graphic {
             .unwrap_or_default();
         Self::Ascii(chars)
     }
+}
+
+fn mask_image(
+    image: &DynamicImage,
+    width: u32,
+    height: u32,
+    area: Rect,
+    masks: &[Rect],
+) -> DynamicImage {
+    // Kitty images draw above cell backgrounds. Leave transparent cutouts for opaque boxes.
+    let fitted = image
+        .resize(width, height, image::imageops::FilterType::Triangle)
+        .to_rgba8();
+    let mut pixels = image::RgbaImage::new(width, height);
+    let x = i64::from((width - fitted.width()) / 2);
+    let y = i64::from((height - fitted.height()) / 2);
+    image::imageops::replace(&mut pixels, &fitted, x, y);
+    let scale = |cell: u16, cells: u16, pixels: u32| {
+        (u64::from(cell) * u64::from(pixels)).div_ceil(u64::from(cells)) as u32
+    };
+    for mask in masks {
+        for y in scale(mask.top(), area.height, height)..scale(mask.bottom(), area.height, height) {
+            for x in scale(mask.left(), area.width, width)..scale(mask.right(), area.width, width) {
+                pixels[(x, y)].0[3] = 0;
+            }
+        }
+    }
+    pixels.into()
 }
 
 fn paint_grid(frame: &mut Frame, area: Rect, grid: &[Vec<StyledChar>], default: Color) {
@@ -389,7 +539,7 @@ impl KittyLayer {
         }
         let mut out = io::stdout().lock();
         for (index, (key, area)) in art.placements.iter().enumerate() {
-            let Graphic::Kitty(image) = &art.images[key] else {
+            let Graphic::Kitty(image) = &art.images[key].graphic else {
                 unreachable!("placed image must use the Kitty protocol");
             };
             let Some(payload) = image.as_str().strip_prefix(KITTY_PREFIX) else {
@@ -410,5 +560,80 @@ impl KittyLayer {
 impl Drop for KittyLayer {
     fn drop(&mut self) {
         let _ = self.hide();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{deck::Deck, ui};
+    use ratatui::{backend::TestBackend, Terminal};
+
+    #[test]
+    fn text_colors_and_modifiers_render_at_the_aligned_position() {
+        let deck = Deck::load(
+            r##"{
+                "title":"Test", "background":"#202020", "slides":[{
+                    "title":"Formatted", "background":"#303030",
+                    "elements":[{
+                        "type":"text", "bounds":[10,20,50,50], "text":"OK", "style":"quote",
+                        "format":{
+                            "foreground":"#CCDDFF", "background":"#102030",
+                            "horizontal":"right", "vertical":"bottom",
+                            "bold":true, "italic":false, "underline":true, "strikethrough":true
+                        }
+                    }]
+                }]
+            }"##,
+            |_| unreachable!(),
+        )
+        .unwrap();
+        let player = Player::new(deck);
+        let mut terminal = Terminal::new(TestBackend::new(20, 10)).unwrap();
+        let mut art = Art::new(false);
+        terminal
+            .draw(|frame| {
+                let area = frame.area();
+                assert_eq!(
+                    ui::render_stage(
+                        frame,
+                        area,
+                        &player,
+                        &mut art,
+                        CellSize {
+                            width: 8.0,
+                            height: 16.0
+                        }
+                    ),
+                    0
+                );
+            })
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        assert_eq!(buffer[(0, 0)].bg, Color::Rgb(48, 48, 48));
+        assert_eq!(buffer[(2, 2)].bg, Color::Rgb(16, 32, 48));
+        assert_eq!(buffer[(2, 2)].symbol(), " ");
+        let text = &buffer[(10, 6)];
+        assert_eq!(text.symbol(), "O");
+        assert_eq!(text.fg, Color::Rgb(204, 221, 255));
+        assert!(text
+            .modifier
+            .contains(Modifier::BOLD | Modifier::UNDERLINED | Modifier::CROSSED_OUT));
+        assert!(!text.modifier.contains(Modifier::ITALIC));
+    }
+
+    #[test]
+    fn opaque_boxes_cut_out_only_their_kitty_cells() {
+        let source = DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+            8,
+            4,
+            image::Rgba([50, 100, 150, 255]),
+        ));
+        let masks = [Rect::new(1, 0, 1, 1)];
+        let result = mask_image(&source, 8, 4, Rect::new(12, 5, 4, 2), &masks).to_rgba8();
+        for (x, y, pixel) in result.enumerate_pixels() {
+            let covered = (2..4).contains(&x) && y < 2;
+            assert_eq!(pixel.0[3], if covered { 0 } else { 255 });
+        }
     }
 }

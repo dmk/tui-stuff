@@ -10,14 +10,14 @@ use ratatui::{
     Frame,
 };
 
-const BASE: Color = Color::Rgb(13, 15, 21);
+pub(crate) const BASE: Color = Color::Rgb(13, 15, 21);
 const STAGE: Color = Color::Rgb(23, 26, 35);
-const PANEL: Color = Color::Rgb(34, 37, 49);
-const SELECTION: Color = Color::Rgb(55, 53, 74);
-const INK: Color = Color::Rgb(246, 244, 250);
-const SOFT: Color = Color::Rgb(177, 182, 199);
-const MUTED: Color = Color::Rgb(143, 150, 170);
-const TRACK: Color = Color::Rgb(48, 52, 66);
+pub(crate) const PANEL: Color = Color::Rgb(34, 37, 49);
+pub(crate) const SELECTION: Color = Color::Rgb(55, 53, 74);
+pub(crate) const INK: Color = Color::Rgb(246, 244, 250);
+pub(crate) const SOFT: Color = Color::Rgb(177, 182, 199);
+pub(crate) const MUTED: Color = Color::Rgb(143, 150, 170);
+pub(crate) const TRACK: Color = Color::Rgb(48, 52, 66);
 
 pub fn render(frame: &mut Frame, player: &Player, art: &mut Art, cell: CellSize) -> u16 {
     art.begin_frame();
@@ -42,9 +42,8 @@ pub fn render(frame: &mut Frame, player: &Player, art: &mut Art, cell: CellSize)
         (f64::from(area.height) * 0.09).round().max(1.0) as u16,
     ));
     let stage = fit_aspect(field, (16.0 / 9.0) / cell.aspect());
-    fill(frame, stage, STAGE);
     let accent = player.deck.accent.terminal();
-    let max_scroll = art.render(frame, stage, player, cell);
+    let max_scroll = render_stage(frame, stage, player, art, cell);
     if player.chrome {
         render_chrome(frame, stage, player, max_scroll, accent);
     }
@@ -54,6 +53,23 @@ pub fn render(frame: &mut Frame, player: &Player, art: &mut Art, cell: CellSize)
         None => {}
     }
     max_scroll
+}
+
+pub(crate) fn render_stage(
+    frame: &mut Frame,
+    stage: Rect,
+    player: &Player,
+    art: &mut Art,
+    cell: CellSize,
+) -> u16 {
+    let deck = &player.deck;
+    let background = deck.slides[player.current].background.or(deck.background);
+    fill(
+        frame,
+        stage,
+        background.map_or(STAGE, crate::deck::Accent::terminal),
+    );
+    art.render(frame, stage, player, cell)
 }
 
 fn render_chrome(frame: &mut Frame, stage: Rect, player: &Player, max_scroll: u16, accent: Color) {
@@ -176,7 +192,7 @@ fn render_help(frame: &mut Frame, area: Rect, accent: Color) {
     }
 }
 
-fn first_line(text: &str) -> &str {
+pub(crate) fn first_line(text: &str) -> &str {
     text.trim().lines().next().unwrap_or_default()
 }
 
@@ -191,7 +207,7 @@ fn panel(frame: &mut Frame, area: Rect, height: u16) -> Rect {
     panel.inner(Margin::new(2, 1))
 }
 
-fn center(area: Rect, width: u16, height: u16) -> Rect {
+pub(crate) fn center(area: Rect, width: u16, height: u16) -> Rect {
     Rect::new(
         area.x + (area.width - width) / 2,
         area.y + (area.height - height) / 2,
@@ -200,10 +216,10 @@ fn center(area: Rect, width: u16, height: u16) -> Rect {
     )
 }
 
-fn row(area: Rect, offset: u16) -> Rect {
+pub(crate) fn row(area: Rect, offset: u16) -> Rect {
     Rect::new(area.x, area.y + offset, area.width, 1)
 }
 
-fn fill(frame: &mut Frame, area: Rect, background: Color) {
+pub(crate) fn fill(frame: &mut Frame, area: Rect, background: Color) {
     frame.render_widget(Block::new().bg(background), area);
 }

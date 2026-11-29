@@ -9,6 +9,7 @@ pub struct Player {
     pub chrome: bool,
     pub blank: bool,
     pub overlay: Option<Overlay>,
+    pub revision: u64,
 }
 
 impl Player {
@@ -20,6 +21,7 @@ impl Player {
             chrome: true,
             blank: false,
             overlay: None,
+            revision: 0,
         }
     }
 }

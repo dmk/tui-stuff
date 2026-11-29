@@ -1,4 +1,5 @@
 mod art;
+mod builder;
 mod code;
 mod deck;
 mod player;
@@ -27,6 +28,9 @@ struct Args {
     /// Validate the deck and exit.
     #[arg(long)]
     check: bool,
+    /// Open or create a deck in build mode.
+    #[arg(long, requires = "deck", conflicts_with = "check")]
+    build: bool,
     /// Image output. Auto uses Kitty graphics where Artbox detects support.
     #[arg(long, value_enum, default_value = "auto")]
     graphics: GraphicsMode,
@@ -51,6 +55,13 @@ fn main() -> ExitCode {
 }
 
 fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
+    if args.build {
+        builder::run(
+            args.deck.expect("build mode needs a deck path"),
+            args.graphics,
+        )?;
+        return Ok(());
+    }
     let deck = match args.deck {
         Some(path) => fs::read_to_string(&path)
             .map_err(|error| format!("{}: {error}", path.display()))
